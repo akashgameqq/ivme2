@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   Camera,
@@ -19,6 +19,7 @@ import {
   CoachMessage,
   MealEntry,
   ParsedCommandDraft,
+  ProvidersLoadState,
   SleepEntry,
   TaskItem,
   WeightEntry,
@@ -64,6 +65,8 @@ export function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mealScannerSignal, setMealScannerSignal] = useState(0);
   const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
+  const [providersLoadState, setProvidersLoadState] = useState<ProvidersLoadState>("loading");
+  const providersReqIdRef = useRef(0);
 
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [taskModalDate, setTaskModalDate] = useState(() => toLocalDateKey());
@@ -77,13 +80,22 @@ export function App() {
     saveAppState(state);
   }, [state]);
 
-  const refreshCloudProviders = useCallback(() => {
+  const refreshCloudProviders = useCallback((showLoadingState = false) => {
+    const reqId = ++providersReqIdRef.current;
+    if (showLoadingState) {
+      setProvidersLoadState("loading");
+    }
     fetchCloudProviders()
       .then((providers) => {
+        if (reqId !== providersReqIdRef.current) return;
         setCloudProviders(providers);
+        setProvidersLoadState("loaded");
       })
       .catch(() => {
-        // Keep previous provider list on transient network error
+        if (reqId !== providersReqIdRef.current) return;
+        setProvidersLoadState((prev) =>
+          !showLoadingState && prev === "loaded" ? "loaded" : "unavailable",
+        );
       });
   }, []);
 
@@ -94,13 +106,14 @@ export function App() {
   useEffect(() => {
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
-        refreshCloudProviders();
+        refreshCloudProviders(false);
       }
     };
-    window.addEventListener("focus", refreshCloudProviders);
+    const onWindowFocus = () => refreshCloudProviders(false);
+    window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onFocusOrVisible);
     return () => {
-      window.removeEventListener("focus", refreshCloudProviders);
+      window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
     };
   }, [refreshCloudProviders]);
@@ -570,6 +583,8 @@ export function App() {
             sleepLogs={state.sleepLogs}
             goals={state.goals}
             cloudProviders={cloudProviders}
+            providersLoadState={providersLoadState}
+            onRetryProviders={() => refreshCloudProviders(true)}
             visionProvider={state.aiPreferences.visionProvider}
             openScannerSignal={mealScannerSignal}
             onChangeVisionProvider={(visionProvider) =>
@@ -593,6 +608,8 @@ export function App() {
             fullState={state}
             messages={state.coachMessages}
             cloudProviders={cloudProviders}
+            providersLoadState={providersLoadState}
+            onRetryProviders={() => refreshCloudProviders(true)}
             aiPreferences={state.aiPreferences}
             onUpdateAiPreferences={handleUpdateAiPreferences}
             onAddMessage={handleAddCoachMessage}

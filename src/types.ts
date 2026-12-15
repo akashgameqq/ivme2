@@ -7,6 +7,8 @@ export type AiEngineId = CloudProviderId | "local-smollm" | "rule-based";
 export type TtsEngineId = "elevenlabs" | "gemini" | "browser" | "off";
 export type SttEngineId = "browser" | "local-whisper";
 
+export type ProvidersLoadState = "loading" | "loaded" | "unavailable";
+
 export interface CloudProviderStatus {
   id: string;
   label: string;

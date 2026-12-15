@@ -7,13 +7,42 @@ import {
 } from "@/types";
 import { addDays } from "./dateUtils";
 
-export async function fetchCloudProviders(): Promise<CloudProviderStatus[]> {
-  const res = await fetch("/api/ai/providers", { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error("Yapay zeka sağlayıcı listesi alınamadı.");
+const PROVIDERS_TIMEOUT_MS = 6000;
+const SERVER_UNREACHABLE_MESSAGE =
+  "Sunucu API'sine ulaşılamıyor. Yerel modeller veya kural tabanlı mod kullanılabilir.";
+
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    return null;
   }
-  const data = (await res.json()) as { providers?: CloudProviderStatus[] };
-  return data.providers ?? [];
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCloudProviders(): Promise<CloudProviderStatus[]> {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), PROVIDERS_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/ai/providers", {
+      cache: "no-store",
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      throw new Error("Yapay zeka sağlayıcı listesi alınamadı.");
+    }
+    const data = await parseJsonSafe<{ providers?: CloudProviderStatus[] }>(res);
+    if (!data || !Array.isArray(data.providers) || data.providers.length === 0) {
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    }
+    return data.providers;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
 }
 
 export function buildDailyContextSummary(state: AppState, todayKey: string): string {
@@ -130,7 +159,7 @@ export async function requestCloudCoachReply(params: {
 }): Promise<{ reply: string; model: string; draft?: ParsedCommandDraft }> {
   const res = await fetch("/api/ai/coach", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
       provider: params.provider,
       message: params.message,
@@ -139,12 +168,16 @@ export async function requestCloudCoachReply(params: {
     }),
   });
 
-  const data = (await res.json()) as {
+  const data = await parseJsonSafe<{
     reply?: string;
     model?: string;
     suggestedAction?: RawSuggestedAction | null;
     error?: string;
-  };
+  }>(res);
+
+  if (!data) {
+    throw new Error(SERVER_UNREACHABLE_MESSAGE);
+  }
 
   if (!res.ok) {
     throw new Error(data.error || "Yapay zeka koçundan yanıt alınamadı.");
@@ -165,10 +198,13 @@ export async function analyzeMealPhoto(params: {
 }): Promise<NutritionEstimateResult> {
   const res = await fetch("/api/nutrition/analyze", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(params),
   });
-  const data = (await res.json()) as NutritionEstimateResult & { error?: string };
+  const data = await parseJsonSafe<NutritionEstimateResult & { error?: string }>(res);
+  if (!data) {
+    throw new Error(SERVER_UNREACHABLE_MESSAGE);
+  }
   if (!res.ok) {
     throw new Error(data.error || "Fotoğraf analizi başarısız oldu.");
   }
@@ -188,14 +224,12 @@ export async function requestServerTtsAudio(params: {
     body: JSON.stringify(params),
   });
   if (!res.ok) {
-    let errMessage = "Seslendirme isteği başarısız oldu.";
-    try {
-      const json = (await res.json()) as { error?: string };
-      if (json.error) errMessage = json.error;
-    } catch {
-      // ignore json parse error
-    }
-    throw new Error(errMessage);
+    const json = await parseJsonSafe<{ error?: string }>(res);
+    throw new Error(json?.error || "Seslendirme isteği başarısız oldu.");
+  }
+  const contentType = res.headers.get("content-type") || "";
+  if (contentType.toLowerCase().includes("text/html")) {
+    throw new Error(SERVER_UNREACHABLE_MESSAGE);
   }
   return res.blob();
 }

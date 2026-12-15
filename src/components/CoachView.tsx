@@ -26,6 +26,7 @@ import {
   LocalModelRuntimeState,
   MealType,
   ParsedCommandDraft,
+  ProvidersLoadState,
   SttEngineId,
   TtsEngineId,
 } from "@/types";
@@ -43,6 +44,8 @@ interface CoachViewProps {
   fullState: AppState;
   messages: CoachMessage[];
   cloudProviders: CloudProviderStatus[];
+  providersLoadState: ProvidersLoadState;
+  onRetryProviders: () => void;
   aiPreferences: AiPreferences;
   onUpdateAiPreferences: (patch: Partial<AiPreferences>) => void;
   onAddMessage: (msg: CoachMessage) => void;
@@ -100,6 +103,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
   fullState,
   messages,
   cloudProviders,
+  providersLoadState,
+  onRetryProviders,
   aiPreferences,
   onUpdateAiPreferences,
   onAddMessage,
@@ -665,6 +670,17 @@ export const CoachView: React.FC<CoachViewProps> = ({
 
   const getProviderStatus = (id: string) => cloudProviders.find((p) => p.id === id);
 
+  const formatProviderStateLabel = (configured?: boolean) => {
+    if (providersLoadState === "loading") return "Kontrol ediliyor...";
+    if (providersLoadState === "unavailable") return "Sunucu bağlantısı yok";
+    return configured ? "Hazır" : "Anahtar yok";
+  };
+
+  const usesCloudEngine =
+    (aiPreferences.chatEngine !== "local-smollm" && aiPreferences.chatEngine !== "rule-based") ||
+    aiPreferences.ttsEngine === "elevenlabs" ||
+    aiPreferences.ttsEngine === "gemini";
+
   const phaseText =
     voicePhase === "listening"
       ? aiPreferences.sttEngine === "local-whisper"
@@ -742,12 +758,7 @@ export const CoachView: React.FC<CoachViewProps> = ({
             >
               {CLOUD_CHAT_LIST.map((item) => {
                 const status = getProviderStatus(item.id);
-                const statusLabel =
-                  cloudProviders.length === 0
-                    ? "Kontrol ediliyor..."
-                    : status?.configured
-                      ? "Hazır"
-                      : "Anahtar yok";
+                const statusLabel = formatProviderStateLabel(status?.configured);
                 return (
                   <option key={item.id} value={item.id}>
                     {item.label} ({statusLabel})
@@ -796,27 +807,30 @@ export const CoachView: React.FC<CoachViewProps> = ({
             >
               <option value="browser">Yerel cihaz sesi (tr-TR)</option>
               <option value="elevenlabs">
-                ElevenLabs (
-                {cloudProviders.length === 0
-                  ? "Kontrol ediliyor..."
-                  : getProviderStatus("elevenlabs")?.configured
-                    ? "Hazır"
-                    : "Anahtar yok"}
-                )
+                ElevenLabs ({formatProviderStateLabel(getProviderStatus("elevenlabs")?.configured)})
               </option>
               <option value="gemini">
-                Gemini Ses (
-                {cloudProviders.length === 0
-                  ? "Kontrol ediliyor..."
-                  : getProviderStatus("gemini")?.configured
-                    ? "Hazır"
-                    : "Anahtar yok"}
-                )
+                Gemini Ses ({formatProviderStateLabel(getProviderStatus("gemini")?.configured)})
               </option>
               <option value="off">Sesli yanıt kapalı</option>
             </select>
           </div>
         </div>
+
+        {providersLoadState === "unavailable" && usesCloudEngine && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0f0e0f] border border-white/10 px-3.5 py-2.5 text-xs text-[#9BA1A6]">
+            <span>
+              Sunucu API bağlantısı kurulamadı; çevrimdışı veya statik derlemede Yerel SmolLM2-135M, Whisper-tiny ve Kural tabanlı Türkçe çalışır.
+            </span>
+            <button
+              type="button"
+              onClick={onRetryProviders}
+              className="text-[#ff9f0a] font-medium hover:underline whitespace-nowrap shrink-0"
+            >
+              Tekrar kontrol et
+            </button>
+          </div>
+        )}
 
         {/* Collapsible Ultra-Light Local Models Manager */}
         <div className="mt-3 rounded-xl bg-[#0f0e0f] border border-white/10">

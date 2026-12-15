@@ -5,6 +5,7 @@ import {
   CloudProviderStatus,
   MealEntry,
   MealType,
+  ProvidersLoadState,
   SleepEntry,
   WaterEntry,
   WeightEntry,
@@ -21,6 +22,8 @@ interface HealthViewProps {
   sleepLogs: SleepEntry[];
   goals: WellnessGoals;
   cloudProviders: CloudProviderStatus[];
+  providersLoadState: ProvidersLoadState;
+  onRetryProviders: () => void;
   visionProvider: CloudProviderId;
   openScannerSignal?: number;
   onChangeVisionProvider: (provider: CloudProviderId) => void;
@@ -50,6 +53,8 @@ export const HealthView: React.FC<HealthViewProps> = ({
   sleepLogs,
   goals,
   cloudProviders,
+  providersLoadState,
+  onRetryProviders,
   visionProvider,
   openScannerSignal,
   onChangeVisionProvider,
@@ -881,6 +886,8 @@ export const HealthView: React.FC<HealthViewProps> = ({
         open={scannerOpen}
         selectedDate={selectedDate}
         cloudProviders={cloudProviders}
+        providersLoadState={providersLoadState}
+        onRetryProviders={onRetryProviders}
         visionProvider={visionProvider}
         onChangeVisionProvider={onChangeVisionProvider}
         onClose={() => setScannerOpen(false)}

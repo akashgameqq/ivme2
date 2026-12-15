@@ -6,6 +6,7 @@ import {
   MealEntry,
   MealType,
   NutritionEstimateResult,
+  ProvidersLoadState,
 } from "@/types";
 import { analyzeMealPhoto, compressImageBlobToJpegBase64 } from "@/lib/aiApiClient";
 
@@ -13,6 +14,8 @@ interface MealScannerModalProps {
   open: boolean;
   selectedDate: string;
   cloudProviders: CloudProviderStatus[];
+  providersLoadState: ProvidersLoadState;
+  onRetryProviders: () => void;
   visionProvider: CloudProviderId;
   onChangeVisionProvider: (provider: CloudProviderId) => void;
   onClose: () => void;
@@ -36,6 +39,8 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
   open,
   selectedDate,
   cloudProviders,
+  providersLoadState,
+  onRetryProviders,
   visionProvider,
   onChangeVisionProvider,
   onClose,
@@ -302,15 +307,29 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
               {visionOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.label} (
-                  {cloudProviders.length === 0
+                  {providersLoadState === "loading"
                     ? "Kontrol ediliyor..."
-                    : opt.configured
-                      ? "Hazır"
-                      : "Sunucu anahtarı gerekli"}
+                    : providersLoadState === "unavailable"
+                      ? "Sunucu bağlantısı yok"
+                      : opt.configured
+                        ? "Hazır"
+                        : "Sunucu anahtarı gerekli"}
                   )
                 </option>
               ))}
             </select>
+            {providersLoadState === "unavailable" && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[#0f0e0f] border border-white/10 px-3 py-2 text-xs text-[#9BA1A6]">
+                <span>Sunucu API bağlantısı şu an kurulamadı.</span>
+                <button
+                  type="button"
+                  onClick={onRetryProviders}
+                  className="text-[#ff9f0a] font-medium hover:underline whitespace-nowrap shrink-0"
+                >
+                  Tekrar kontrol et
+                </button>
+              </div>
+            )}
           </div>
 
           <input
