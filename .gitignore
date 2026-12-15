@@ -3,5 +3,6 @@ dist/
 .env
 .env.*
 !.env.example
+.secrets.json
 .DS_Store
 *.log

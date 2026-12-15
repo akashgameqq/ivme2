@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -20,12 +21,90 @@ let cachedAiKey: string | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
 let cachedTtsAiKey: string | null = null;
 
-function getGeminiApiKey(): string | null {
-  const key =
+// --- Secrets deposu ---------------------------------------------------------
+// Ayarlar > Secrets panelinden girilen anahtarlar sunucuda .secrets.json
+// dosyasında saklanır. Anahtar asla tarayıcıya gönderilmez; yalnızca burada
+// okunup doğrudan sağlayıcıya giden isteklerde kullanılır.
+const SECRETS_FILE = path.join(__dirname, ".secrets.json");
+
+type StoredSecrets = { gemini?: string };
+
+let cachedSecrets: StoredSecrets | null = null;
+
+function loadSecrets(): StoredSecrets {
+  if (cachedSecrets) return cachedSecrets;
+  try {
+    const raw = readFileSync(SECRETS_FILE, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    cachedSecrets =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as StoredSecrets)
+        : {};
+  } catch {
+    // Dosya yok ya da bozuksa: boş secrets.
+    cachedSecrets = {};
+  }
+  return cachedSecrets ?? {};
+}
+
+function persistSecrets(secrets: StoredSecrets): boolean {
+  cachedSecrets = secrets;
+  try {
+    writeFileSync(SECRETS_FILE, `${JSON.stringify(secrets, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    return true;
+  } catch (err) {
+    console.error("[secrets] Anahtar dosyasına yazılamadı:", err);
+    return false;
+  }
+}
+
+function invalidateGeminiClients(): void {
+  cachedAi = null;
+  cachedAiKey = null;
+  cachedTtsAi = null;
+  cachedTtsAiKey = null;
+}
+
+function getEnvGeminiApiKey(): string | null {
+  return (
     process.env.GEMINI_API_KEY?.trim() ||
     process.env.GOOGLE_API_KEY?.trim() ||
-    process.env.API_KEY?.trim();
-  return key || null;
+    process.env.API_KEY?.trim() ||
+    null
+  );
+}
+
+function getGeminiApiKey(): string | null {
+  // Secrets panelinde kayıtlı anahtar, ortam değişkenlerini geçer.
+  return loadSecrets().gemini?.trim() || getEnvGeminiApiKey();
+}
+
+function getGeminiKeySource(): "panel" | "env" | null {
+  if (loadSecrets().gemini?.trim()) return "panel";
+  if (getEnvGeminiApiKey()) return "env";
+  return null;
+}
+
+function maskSecret(value: string): string {
+  if (value.length <= 8) return "••••••";
+  return `${value.slice(0, 4)}…${value.slice(-4)}`;
+}
+
+function buildSecretsStatus() {
+  const stored = loadSecrets().gemini?.trim() || null;
+  const envKey = getEnvGeminiApiKey();
+  const active = stored || envKey;
+  return [
+    {
+      provider: "gemini",
+      configured: Boolean(active),
+      source: getGeminiKeySource(),
+      preview: active ? maskSecret(active) : null,
+    },
+  ];
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -156,13 +235,13 @@ function formatUpstreamError(providerLabel: string, status: number, detail: stri
   if (status === 401 || status === 403) {
     return {
       status,
-      message: `${providerLabel} API anahtarı geçersiz veya yetkisiz. Settings > Secrets panelinden anahtarı kontrol edin.`,
+      message: `${providerLabel} API anahtarı geçersiz veya yetkisiz. Ayarlar > Secrets panelinden anahtarı kontrol edin.`,
     };
   }
   if (status === 429) {
     return {
       status: 429,
-      message: `${providerLabel} istek kotası aşıldı. Kısa süre sonra tekrar deneyin veya Settings > Secrets üzerinden planı kontrol edin.`,
+      message: `${providerLabel} istek kotası aşıldı. Kısa süre sonra tekrar deneyin veya Ayarlar > Secrets üzerinden planı kontrol edin.`,
     };
   }
   return {
@@ -190,6 +269,57 @@ async function runAppServer() {
   app.get("/api/ai/providers", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({ providers: getProviderList() });
+  });
+
+  app.get("/api/ai/secrets", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ secrets: buildSecretsStatus() });
+  });
+
+  app.post("/api/ai/secrets", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const body = (req.body ?? {}) as { provider?: unknown; apiKey?: unknown };
+    const provider = typeof body.provider === "string" ? body.provider : "";
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+
+    if (provider !== "gemini") {
+      res.status(400).json({ ok: false, error: "Desteklenmeyen sağlayıcı." });
+      return;
+    }
+    if (apiKey.length < 16 || /\s/.test(apiKey)) {
+      res.status(400).json({
+        ok: false,
+        error: "Geçerli bir Gemini API anahtarı girin (en az 16 karakter, boşluk olmadan).",
+      });
+      return;
+    }
+
+    const next: StoredSecrets = { ...loadSecrets(), gemini: apiKey };
+    if (!persistSecrets(next)) {
+      res.status(500).json({ ok: false, error: "Anahtar sunucuya kaydedilemedi." });
+      return;
+    }
+    invalidateGeminiClients();
+    console.log("[secrets] Gemini anahtarı Ayarlar > Secrets panelinden kaydedildi.");
+    res.json({ ok: true, secrets: buildSecretsStatus() });
+  });
+
+  app.delete("/api/ai/secrets", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const provider = typeof req.query.provider === "string" ? req.query.provider : "";
+    if (provider !== "gemini") {
+      res.status(400).json({ ok: false, error: "Desteklenmeyen sağlayıcı." });
+      return;
+    }
+    const next: StoredSecrets = { ...loadSecrets() };
+    delete next.gemini;
+    if (!persistSecrets(next)) {
+      res.status(500).json({ ok: false, error: "Anahtar silinemedi." });
+      return;
+    }
+    invalidateGeminiClients();
+    console.log("[secrets] Gemini anahtarı panelden silindi.");
+    res.json({ ok: true, secrets: buildSecretsStatus() });
   });
 
   app.post("/api/ai/coach", async (req, res) => {
@@ -224,7 +354,7 @@ async function runAppServer() {
         const ai = getGeminiClient();
         if (!ai) {
           return res.status(400).json({
-            error: "GEMINI_API_KEY tanımlı değil. Lütfen Settings > Secrets panelinden Gemini API anahtarını ekleyin.",
+            error: "GEMINI_API_KEY tanımlı değil. Lütfen Ayarlar > Secrets panelinden Gemini API anahtarını ekleyin.",
           });
         }
 
@@ -282,7 +412,7 @@ async function runAppServer() {
         const envName = isGroq ? "GROQ_API_KEY" : "OPENAI_API_KEY";
         if (!apiKey) {
           return res.status(400).json({
-            error: `${envName} tanımlı değil. Settings > Secrets panelinden ${label} anahtarını ekleyebilir veya Gemini kullanabilirsiniz.`,
+            error: `${envName} tanımlı değil. Ayarlar > Secrets panelinden ${label} anahtarını ekleyebilir veya Gemini kullanabilirsiniz.`,
           });
         }
         const endpoint = isGroq
@@ -329,7 +459,7 @@ async function runAppServer() {
         const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
         if (!apiKey) {
           return res.status(400).json({
-            error: "ANTHROPIC_API_KEY tanımlı değil. Settings > Secrets panelinden ekleyin veya Gemini kullanın.",
+            error: "ANTHROPIC_API_KEY tanımlı değil. Ayarlar > Secrets panelinden ekleyin veya Gemini kullanın.",
           });
         }
         const model = "claude-3-5-haiku-latest";
@@ -409,7 +539,7 @@ async function runAppServer() {
         const ai = getGeminiClient();
         if (!ai) {
           return res.status(400).json({
-            error: "GEMINI_API_KEY tanımlı değil. Settings > Secrets panelinden Gemini API anahtarını ekleyin.",
+            error: "GEMINI_API_KEY tanımlı değil. Ayarlar > Secrets panelinden Gemini API anahtarını ekleyin.",
           });
         }
 
@@ -471,7 +601,7 @@ async function runAppServer() {
         const label = isGroq ? "Groq" : "OpenAI";
         if (!apiKey) {
           return res.status(400).json({
-            error: `${isGroq ? "GROQ_API_KEY" : "OPENAI_API_KEY"} tanımlı değil. Settings > Secrets üzerinden ekleyin veya Gemini seçin.`,
+            error: `${isGroq ? "GROQ_API_KEY" : "OPENAI_API_KEY"} tanımlı değil. Ayarlar > Secrets üzerinden ekleyin veya Gemini seçin.`,
           });
         }
         const endpoint = isGroq
@@ -524,7 +654,7 @@ async function runAppServer() {
         const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
         if (!apiKey) {
           return res.status(400).json({
-            error: "ANTHROPIC_API_KEY tanımlı değil. Settings > Secrets üzerinden ekleyin veya Gemini seçin.",
+            error: "ANTHROPIC_API_KEY tanımlı değil. Ayarlar > Secrets üzerinden ekleyin veya Gemini seçin.",
           });
         }
         const model = "claude-3-5-haiku-latest";
@@ -596,7 +726,7 @@ async function runAppServer() {
         const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
         if (!apiKey) {
           return res.status(400).json({
-            error: "ELEVENLABS_API_KEY tanımlı değil. Settings > Secrets panelinden ekleyin veya Gemini/Tarayıcı TTS seçin.",
+            error: "ELEVENLABS_API_KEY tanımlı değil. Ayarlar > Secrets panelinden ekleyin veya Gemini/Tarayıcı TTS seçin.",
           });
         }
         const requestedVoice = typeof body.voiceId === "string" && body.voiceId.trim()
@@ -634,7 +764,7 @@ async function runAppServer() {
         const ttsAi = getGeminiTtsClient();
         if (!ttsAi) {
           return res.status(400).json({
-            error: "GEMINI_API_KEY tanımlı değil. Settings > Secrets panelinden Gemini API anahtarını ekleyin.",
+            error: "GEMINI_API_KEY tanımlı değil. Ayarlar > Secrets panelinden Gemini API anahtarını ekleyin.",
           });
         }
 
