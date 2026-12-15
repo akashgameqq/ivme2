@@ -159,6 +159,18 @@ function formatUpstreamError(providerLabel: string, status: number, detail: stri
   };
 }
 
+async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isTransient = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("500");
+    if (!isTransient) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return fn();
+  }
+}
+
 async function runAppServer() {
   const app = express();
   app.use(express.json({ limit: "10mb" }));
@@ -203,40 +215,42 @@ async function runAppServer() {
           });
         }
 
-        const response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                reply: { type: Type.STRING },
-                suggestedAction: {
-                  type: Type.OBJECT,
-                  nullable: true,
-                  properties: {
-                    kind: { type: Type.STRING },
-                    title: { type: Type.STRING },
-                    time: { type: Type.STRING },
-                    durationMinutes: { type: Type.NUMBER },
-                    ml: { type: Type.NUMBER },
-                    hours: { type: Type.NUMBER },
-                    name: { type: Type.STRING },
-                    mealType: { type: Type.STRING },
-                    grams: { type: Type.NUMBER },
-                    kcal: { type: Type.NUMBER },
-                    protein: { type: Type.NUMBER },
-                    carbs: { type: Type.NUMBER },
-                    fat: { type: Type.NUMBER },
+        const response = await withTransientRetry(() =>
+          ai.models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: prompt,
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  reply: { type: Type.STRING },
+                  suggestedAction: {
+                    type: Type.OBJECT,
+                    nullable: true,
+                    properties: {
+                      kind: { type: Type.STRING },
+                      title: { type: Type.STRING },
+                      time: { type: Type.STRING },
+                      durationMinutes: { type: Type.NUMBER },
+                      ml: { type: Type.NUMBER },
+                      hours: { type: Type.NUMBER },
+                      name: { type: Type.STRING },
+                      mealType: { type: Type.STRING },
+                      grams: { type: Type.NUMBER },
+                      kcal: { type: Type.NUMBER },
+                      protein: { type: Type.NUMBER },
+                      carbs: { type: Type.NUMBER },
+                      fat: { type: Type.NUMBER },
+                    },
                   },
                 },
+                required: ["reply"],
               },
-              required: ["reply"],
             },
-          },
-        });
+          }),
+        );
 
         const parsed = extractJsonObject(response.text ?? "");
         const reply = typeof parsed?.reply === "string" ? parsed.reply : (response.text ?? "").trim();
@@ -386,48 +400,50 @@ async function runAppServer() {
           });
         }
 
-        const response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: {
-            parts: [
-              { inlineData: { mimeType, data: imageBase64 } },
-              { text: nutritionPrompt },
-            ],
-          },
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                foodName: { type: Type.STRING },
-                mealType: { type: Type.STRING },
-                grams: { type: Type.NUMBER },
-                kcal: { type: Type.NUMBER },
-                protein: { type: Type.NUMBER },
-                carbs: { type: Type.NUMBER },
-                fat: { type: Type.NUMBER },
-                confidence: { type: Type.STRING },
-                notes: { type: Type.STRING },
-                alternatives: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      name: { type: Type.STRING },
-                      grams: { type: Type.NUMBER },
-                      kcal: { type: Type.NUMBER },
-                      protein: { type: Type.NUMBER },
-                      carbs: { type: Type.NUMBER },
-                      fat: { type: Type.NUMBER },
+        const response = await withTransientRetry(() =>
+          ai.models.generateContent({
+            model: "gemini-4-hydrogen",
+            contents: {
+              parts: [
+                { inlineData: { mimeType, data: imageBase64 } },
+                { text: nutritionPrompt },
+              ],
+            },
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  foodName: { type: Type.STRING },
+                  mealType: { type: Type.STRING },
+                  grams: { type: Type.NUMBER },
+                  kcal: { type: Type.NUMBER },
+                  protein: { type: Type.NUMBER },
+                  carbs: { type: Type.NUMBER },
+                  fat: { type: Type.NUMBER },
+                  confidence: { type: Type.STRING },
+                  notes: { type: Type.STRING },
+                  alternatives: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        grams: { type: Type.NUMBER },
+                        kcal: { type: Type.NUMBER },
+                        protein: { type: Type.NUMBER },
+                        carbs: { type: Type.NUMBER },
+                        fat: { type: Type.NUMBER },
+                      },
+                      required: ["name", "grams", "kcal", "protein", "carbs", "fat"],
                     },
-                    required: ["name", "grams", "kcal", "protein", "carbs", "fat"],
                   },
                 },
+                required: ["foodName", "mealType", "grams", "kcal", "protein", "carbs", "fat", "confidence"],
               },
-              required: ["foodName", "mealType", "grams", "kcal", "protein", "carbs", "fat", "confidence"],
             },
-          },
-        });
+          }),
+        );
 
         const parsed = extractJsonObject(response.text ?? "");
         if (!parsed) {
