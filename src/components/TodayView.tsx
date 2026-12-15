@@ -111,7 +111,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
         pct: dPlanned === 0 ? 0 : Math.round((dDone / dPlanned) * 100),
       });
     }
-    const focusMin = focusSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const weekStart = addDays(todayKey, -6);
+    const focusMin = focusSessions
+      .filter((s) => s.completedAt.slice(0, 10) >= weekStart)
+      .reduce((sum, s) => sum + s.durationMinutes, 0);
     return { planned, done, focusMin, days };
   }, [tasks, focusSessions, todayKey]);
 

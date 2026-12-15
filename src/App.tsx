@@ -122,13 +122,14 @@ export function App() {
   };
 
   const handleRescheduleMissed = (taskId: string, targetDate: string) => {
-    let skippedDuplicate = false;
-    setState((prev) => {
-      const res = rescheduleTaskToDate(prev.tasks, taskId, targetDate);
-      skippedDuplicate = res.skippedDuplicate;
-      return { ...prev, tasks: res.tasks };
-    });
-    return { skippedDuplicate };
+    const res = rescheduleTaskToDate(state.tasks, taskId, targetDate);
+    if (!res.skippedDuplicate) {
+      setState((prev) => ({
+        ...prev,
+        tasks: rescheduleTaskToDate(prev.tasks, taskId, targetDate).tasks,
+      }));
+    }
+    return { skippedDuplicate: res.skippedDuplicate };
   };
 
   const handleCompleteFocus = (taskTitle: string, durationMinutes: number) => {
