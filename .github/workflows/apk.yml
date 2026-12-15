@@ -9,15 +9,16 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version: "24"
       - uses: actions/setup-java@v5
         with:
           java-version: "21"
           distribution: "temurin"
+      - uses: android-actions/setup-android@v3
       - run: |
           npm install --no-audit --no-fund
           npm run build
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
           if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
             npx cap init "Ivme" "com.akashgameqq.ivme" --web-dir=dist
           fi
