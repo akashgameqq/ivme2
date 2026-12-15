@@ -1,7 +1,17 @@
-import React, { useMemo, useState } from "react";
-import { Droplets, Edit3, Moon, Plus, Scale, Trash2, Utensils } from "lucide-react";
-import { MealEntry, MealType, SleepEntry, WaterEntry, WeightEntry, WellnessGoals } from "@/types";
+import React, { useEffect, useMemo, useState } from "react";
+import { Camera, Droplets, Edit3, Moon, Plus, Scale, Trash2, Utensils } from "lucide-react";
+import {
+  CloudProviderId,
+  CloudProviderStatus,
+  MealEntry,
+  MealType,
+  SleepEntry,
+  WaterEntry,
+  WeightEntry,
+  WellnessGoals,
+} from "@/types";
 import { formatShortTurkishDate, formatTurkishDate, getCurrentTimeHHMM } from "@/lib/dateUtils";
+import { MealScannerModal } from "@/components/MealScannerModal";
 
 interface HealthViewProps {
   todayKey: string;
@@ -10,6 +20,10 @@ interface HealthViewProps {
   waterLogs: WaterEntry[];
   sleepLogs: SleepEntry[];
   goals: WellnessGoals;
+  cloudProviders: CloudProviderStatus[];
+  visionProvider: CloudProviderId;
+  openScannerSignal?: number;
+  onChangeVisionProvider: (provider: CloudProviderId) => void;
   onSaveWeight: (entry: Omit<WeightEntry, "id">, existingId?: string) => void;
   onDeleteWeight: (id: string) => void;
   onSaveMeal: (entry: Omit<MealEntry, "id">, existingId?: string) => void;
@@ -35,6 +49,10 @@ export const HealthView: React.FC<HealthViewProps> = ({
   waterLogs,
   sleepLogs,
   goals,
+  cloudProviders,
+  visionProvider,
+  openScannerSignal,
+  onChangeVisionProvider,
   onSaveWeight,
   onDeleteWeight,
   onSaveMeal,
@@ -46,6 +64,13 @@ export const HealthView: React.FC<HealthViewProps> = ({
   onUpdateGoals,
 }) => {
   const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  useEffect(() => {
+    if (openScannerSignal && openScannerSignal > 0) {
+      setScannerOpen(true);
+    }
+  }, [openScannerSignal]);
 
   // Meal form state
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
@@ -70,6 +95,10 @@ export const HealthView: React.FC<HealthViewProps> = ({
   const [targetWeightInput, setTargetWeightInput] = useState(
     goals.targetWeightKg != null ? String(goals.targetWeightKg) : "",
   );
+
+  useEffect(() => {
+    setTargetWeightInput(goals.targetWeightKg != null ? String(goals.targetWeightKg) : "");
+  }, [goals.targetWeightKg]);
 
   // Manual sleep form state
   const [editingSleepId, setEditingSleepId] = useState<string | null>(null);
@@ -268,7 +297,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Calories & Macros */}
         <section className="lg:col-span-7 rounded-2xl bg-[#17181a] border border-white/10 p-6">
-          <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
             <div className="flex items-center gap-2.5">
               <Utensils className="w-5 h-5 text-[#ff9f0a]" />
               <div>
@@ -279,17 +308,28 @@ export const HealthView: React.FC<HealthViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (showMealForm) resetMealForm();
-                else setShowMealForm(true);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-xs font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{showMealForm ? "Formu kapat" : "Öğün ekle"}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#0f0e0f] border border-[#ff9f0a]/45 text-[#ff9f0a] text-xs font-semibold hover:bg-[#ff9f0a]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Kamera ile öğün tara</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (showMealForm) resetMealForm();
+                  else setShowMealForm(true);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-xs font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{showMealForm ? "Formu kapat" : "Öğün ekle"}</span>
+              </button>
+            </div>
           </div>
 
           {/* Macro Summary Bars */}
@@ -553,7 +593,7 @@ export const HealthView: React.FC<HealthViewProps> = ({
               <input
                 type="number"
                 min={50}
-                max={3000}
+                max={5000}
                 step={50}
                 value={customWaterMl}
                 onChange={(e) => setCustomWaterMl(e.target.value)}
@@ -836,6 +876,16 @@ export const HealthView: React.FC<HealthViewProps> = ({
           </div>
         </section>
       </div>
+
+      <MealScannerModal
+        open={scannerOpen}
+        selectedDate={selectedDate}
+        cloudProviders={cloudProviders}
+        visionProvider={visionProvider}
+        onChangeVisionProvider={onChangeVisionProvider}
+        onClose={() => setScannerOpen(false)}
+        onSaveMeal={(entry) => onSaveMeal(entry)}
+      />
     </div>
   );
 };

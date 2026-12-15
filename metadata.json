@@ -1,5 +1,6 @@
 {
   "name": "İvme — Kişisel Gelişim Asistanı",
-  "description": "Türkçe kişisel gelişim, günlük program, takvim, odak modu, kilo, beslenme, su ve uyku takip uygulaması.",
-  "requestFramePermissions": []
+  "description": "Türkçe kişisel gelişim, günlük program, takvim, odak modu, kamera ile kalori hesaplama, yapay zeka koç, sesli asistan, kilo, beslenme, su ve uyku takip uygulaması.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

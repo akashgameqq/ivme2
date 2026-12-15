@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Download, RotateCcw, Save, Upload } from "lucide-react";
 import { AppState, ReminderSettings, WellnessGoals } from "@/types";
 
@@ -27,6 +27,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setFormGoals(goals);
+  }, [goals]);
+
+  useEffect(() => {
+    setFormReminders(reminders);
+  }, [reminders]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,6 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ...parsed,
         goals: { ...fullState.goals, ...parsed.goals },
         reminders: { ...fullState.reminders, ...(parsed.reminders ?? {}) },
+        aiPreferences: { ...fullState.aiPreferences, ...(parsed.aiPreferences ?? {}) },
       };
       onImportState(nextState);
       setFormGoals(nextState.goals);

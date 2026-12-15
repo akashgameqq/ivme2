@@ -2,6 +2,51 @@ export type AppTab = "bugun" | "takvim" | "saglik" | "koc" | "ayarlar";
 
 export type TaskRepeat = "none" | "daily" | "weekdays" | "weekly";
 
+export type CloudProviderId = "gemini" | "openai" | "anthropic" | "groq";
+export type AiEngineId = CloudProviderId | "local-smollm" | "rule-based";
+export type TtsEngineId = "elevenlabs" | "gemini" | "browser" | "off";
+export type SttEngineId = "browser" | "local-whisper";
+
+export interface CloudProviderStatus {
+  id: string;
+  label: string;
+  model: string;
+  configured: boolean;
+  supportsChat: boolean;
+  supportsVision: boolean;
+  supportsTts: boolean;
+}
+
+export interface NutritionAlternative {
+  name: string;
+  grams: number;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface NutritionEstimateResult {
+  provider: string;
+  model: string;
+  foodName: string;
+  mealType: MealType;
+  grams: number;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  confidence: "yuksek" | "orta" | "dusuk" | string;
+  notes?: string;
+  alternatives: NutritionAlternative[];
+}
+
+export interface LocalModelRuntimeState {
+  status: "idle" | "downloading" | "ready" | "error";
+  progress: number;
+  detail?: string;
+}
+
 export interface Program {
   id: string;
   name: string;
@@ -88,6 +133,14 @@ export interface ReminderSettings {
   endOfDayPromptHour: string;
 }
 
+export interface AiPreferences {
+  chatEngine: AiEngineId;
+  visionProvider: CloudProviderId;
+  ttsEngine: TtsEngineId;
+  sttEngine: SttEngineId;
+  localVoiceDefaulted?: boolean;
+}
+
 export type ParsedCommandDraft =
   | {
       kind: "sleep";
@@ -131,6 +184,7 @@ export interface CoachMessage {
   role: "user" | "assistant";
   text: string;
   timestamp: string;
+  providerLabel?: string;
   draft?: ParsedCommandDraft;
   draftStatus?: "pending" | "saved" | "cancelled";
 }
@@ -146,5 +200,6 @@ export interface AppState {
   sleepLogs: SleepEntry[];
   goals: WellnessGoals;
   reminders: ReminderSettings;
+  aiPreferences: AiPreferences;
   coachMessages: CoachMessage[];
 }

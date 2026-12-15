@@ -1,8 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarDays, CheckSquare, HeartPulse, MessageSquare, Plus, Settings } from "lucide-react";
 import {
+  CalendarDays,
+  Camera,
+  CheckSquare,
+  HeartPulse,
+  Menu,
+  MessageSquare,
+  Plus,
+  Settings,
+  Timer,
+  X,
+} from "lucide-react";
+import {
+  AiPreferences,
   AppState,
   AppTab,
+  CloudProviderStatus,
   CoachMessage,
   MealEntry,
   ParsedCommandDraft,
@@ -11,6 +24,7 @@ import {
   WeightEntry,
 } from "@/types";
 import { generateId, getCurrentTimeHHMM, toLocalDateKey } from "@/lib/dateUtils";
+import { fetchCloudProviders } from "@/lib/aiApiClient";
 import {
   computeCompletionStreak,
   ensureNextRecurringOccurrence,
@@ -35,9 +49,22 @@ const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ classN
   { id: "ayarlar", label: "Ayarlar", icon: Settings },
 ];
 
+const ENGINE_LABELS: Record<AiPreferences["chatEngine"], string> = {
+  gemini: "Gemini",
+  openai: "OpenAI GPT",
+  anthropic: "Claude",
+  groq: "Groq Llama",
+  "local-smollm": "Yerel SmolLM2-135M",
+  "rule-based": "Kural tabanlı Türkçe",
+};
+
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeTab, setActiveTab] = useState<AppTab>("bugun");
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mealScannerSignal, setMealScannerSignal] = useState(0);
+  const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
+
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [taskModalDate, setTaskModalDate] = useState(() => toLocalDateKey());
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
@@ -50,21 +77,33 @@ export function App() {
     saveAppState(state);
   }, [state]);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetchCloudProviders()
+      .then((providers) => {
+        if (!cancelled) setCloudProviders(providers);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudProviders([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileDrawerOpen]);
+
   const streak = useMemo(
     () => computeCompletionStreak(state.tasks, todayKey),
-    [state.tasks, todayKey],
-  );
-
-  const todayWaterMl = useMemo(
-    () =>
-      state.waterLogs
-        .filter((w) => w.date === todayKey)
-        .reduce((sum, w) => sum + w.ml, 0),
-    [state.waterLogs, todayKey],
-  );
-
-  const pendingTodayTasksCount = useMemo(
-    () => state.tasks.filter((t) => t.date === todayKey && !t.completed).length,
     [state.tasks, todayKey],
   );
 
@@ -291,18 +330,41 @@ export function App() {
     }
   };
 
+  const handleUpdateAiPreferences = (patch: Partial<AiPreferences>) => {
+    setState((prev) => ({
+      ...prev,
+      aiPreferences: { ...prev.aiPreferences, ...patch },
+    }));
+  };
+
+  const selectTab = (tab: AppTab) => {
+    setActiveTab(tab);
+    setMobileDrawerOpen(false);
+  };
+
   return (
-    <div className="min-h-screen bg-[#0f0e0f] text-[#ECEDEE] pb-20 md:pb-10">
+    <div className="min-h-screen bg-[#0f0e0f] text-[#ECEDEE] pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10">
       {/* Three-Zone Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#0f0e0f]/90 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <button
-            type="button"
-            onClick={() => setActiveTab("bugun")}
-            className="text-lg font-bold tracking-tight text-[#ECEDEE] whitespace-nowrap shrink-0"
-          >
-            İvme
-          </button>
+      <header className="sticky top-0 z-30 bg-[#0f0e0f]/95 backdrop-blur-md border-b border-white/10 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Menüyü aç"
+              aria-expanded={mobileDrawerOpen}
+              className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#ECEDEE] hover:bg-white/5 transition-colors"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab("bugun")}
+              className="min-h-[44px] px-1 text-lg font-bold tracking-tight text-[#ECEDEE] whitespace-nowrap shrink-0"
+            >
+              İvme
+            </button>
+          </div>
 
           <nav className="hidden md:flex items-center gap-6" aria-label="Ana gezinme">
             {NAV_ITEMS.map((item) => {
@@ -311,7 +373,7 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => selectTab(item.id)}
                   className={`py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     active
                       ? "text-[#ff9f0a] border-[#ff9f0a]"
@@ -332,7 +394,7 @@ export function App() {
                 setTaskModalDate(todayKey);
                 setTaskModalOpen(true);
               }}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-xs font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-xs font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>Yeni görev</span>
@@ -341,8 +403,100 @@ export function App() {
         </div>
       </header>
 
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {mobileDrawerOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobil menü"
+        >
+          <button
+            type="button"
+            aria-label="Menüyü kapat"
+            onClick={() => setMobileDrawerOpen(false)}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+          />
+
+          <aside className="relative z-10 w-[82%] max-w-[320px] h-full bg-[#17181a] border-r border-white/10 p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] flex flex-col justify-between overflow-y-auto">
+            <div>
+              <div className="flex items-center justify-between pb-4 border-b border-white/10">
+                <div>
+                  <p className="text-lg font-bold text-[#ECEDEE]">İvme</p>
+                  <p className="text-xs text-[#9BA1A6]">
+                    Motor: {ENGINE_LABELS[state.aiPreferences.chatEngine]}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  aria-label="Menüyü kapat"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#9BA1A6] hover:text-[#ECEDEE] hover:bg-white/5"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <nav className="mt-4 space-y-1.5" aria-label="Çekmece gezinme">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectTab(item.id)}
+                      className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
+                        active
+                          ? "bg-[#ff9f0a]/15 text-[#ff9f0a] border border-[#ff9f0a]/35"
+                          : "text-[#ECEDEE] hover:bg-white/5 border border-transparent"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="mt-6 pt-5 border-t border-white/10 space-y-2">
+                <p className="text-xs font-medium text-[#9BA1A6] px-1">Hızlı işlemler</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setActiveTab("saglik");
+                    setMealScannerSignal((n) => n + 1);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0f0e0f] border border-white/10 text-left text-xs font-medium text-[#ECEDEE] hover:border-[#ff9f0a] flex items-center gap-2.5"
+                >
+                  <Camera className="w-4 h-4 text-[#ff9f0a] shrink-0" />
+                  <span>Kamera ile öğün tara</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setFocusTaskTitle(undefined);
+                    setFocusModalOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0f0e0f] border border-white/10 text-left text-xs font-medium text-[#ECEDEE] hover:border-[#ff9f0a] flex items-center gap-2.5"
+                >
+                  <Timer className="w-4 h-4 text-[#ff9f0a] shrink-0" />
+                  <span>Odak modu başlat</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-white/10 text-xs text-[#9BA1A6]">
+              Seri: <span className="font-mono-tabular text-[#ECEDEE]">{streak} gün</span>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
         {activeTab === "bugun" && (
           <TodayView
             todayKey={todayKey}
@@ -401,6 +555,12 @@ export function App() {
             waterLogs={state.waterLogs}
             sleepLogs={state.sleepLogs}
             goals={state.goals}
+            cloudProviders={cloudProviders}
+            visionProvider={state.aiPreferences.visionProvider}
+            openScannerSignal={mealScannerSignal}
+            onChangeVisionProvider={(visionProvider) =>
+              handleUpdateAiPreferences({ visionProvider })
+            }
             onSaveWeight={handleSaveWeight}
             onDeleteWeight={handleDeleteWeight}
             onSaveMeal={handleSaveMeal}
@@ -416,10 +576,11 @@ export function App() {
         {activeTab === "koc" && (
           <CoachView
             todayKey={todayKey}
+            fullState={state}
             messages={state.coachMessages}
-            pendingTasksCount={pendingTodayTasksCount}
-            todayWaterMl={todayWaterMl}
-            dailyWaterGoalMl={state.goals.dailyWaterMl}
+            cloudProviders={cloudProviders}
+            aiPreferences={state.aiPreferences}
+            onUpdateAiPreferences={handleUpdateAiPreferences}
             onAddMessage={handleAddCoachMessage}
             onUpdateMessageDraftStatus={handleUpdateDraftStatus}
             onConfirmDraft={handleConfirmDraft}
@@ -439,28 +600,30 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile Bottom Tab Bar with Safe Area Inset */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#0f0e0f]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0f0e0f]/95 backdrop-blur-md border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
         aria-label="Mobil alt gezinme"
       >
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
-                active ? "text-[#ff9f0a]" : "text-[#9BA1A6]"
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
-            </button>
-          );
-        })}
+        <div className="h-14 grid grid-cols-5 items-center">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectTab(item.id)}
+                className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active ? "text-[#ff9f0a]" : "text-[#9BA1A6]"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Modals */}

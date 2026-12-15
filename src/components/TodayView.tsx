@@ -66,12 +66,22 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [reflectionNote, setReflectionNote] = useState<string>(todayReflection?.note ?? "");
   const [reflectionSavedMsg, setReflectionSavedMsg] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    setRating(todayReflection?.rating ?? 4);
+    setReflectionNote(todayReflection?.note ?? "");
+  }, [todayReflection?.rating, todayReflection?.note]);
+
+  const activeProgramFilter =
+    selectedProgramFilter === "all" || programs.some((p) => p.id === selectedProgramFilter)
+      ? selectedProgramFilter
+      : "all";
+
   const todayTasks = useMemo(() => {
     return tasks
       .filter((t) => t.date === todayKey)
-      .filter((t) => (selectedProgramFilter === "all" ? true : t.programId === selectedProgramFilter))
+      .filter((t) => (activeProgramFilter === "all" ? true : t.programId === activeProgramFilter))
       .sort((a, b) => a.time.localeCompare(b.time));
-  }, [tasks, todayKey, selectedProgramFilter]);
+  }, [tasks, todayKey, activeProgramFilter]);
 
   const allTodayTasks = useMemo(() => tasks.filter((t) => t.date === todayKey), [tasks, todayKey]);
   const completedCount = allTodayTasks.filter((t) => t.completed).length;
@@ -349,7 +359,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 type="button"
                 onClick={() => setSelectedProgramFilter("all")}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                  selectedProgramFilter === "all"
+                  activeProgramFilter === "all"
                     ? "bg-[#ff9f0a] text-[#0f0e0f]"
                     : "text-[#9BA1A6] hover:text-[#ECEDEE]"
                 }`}
@@ -362,7 +372,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   type="button"
                   onClick={() => setSelectedProgramFilter(p.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                    selectedProgramFilter === p.id
+                    activeProgramFilter === p.id
                       ? "bg-[#ff9f0a] text-[#0f0e0f]"
                       : "text-[#9BA1A6] hover:text-[#ECEDEE]"
                   }`}

@@ -10,6 +10,12 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
+  worker: {
+    format: "es",
+  },
+  optimizeDeps: {
+    exclude: ["@huggingface/transformers"],
+  },
   server: {
     host: "0.0.0.0",
     port: 3000,

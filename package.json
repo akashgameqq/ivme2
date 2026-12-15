@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 3000",
+    "dev": "tsx server.ts",
+    "start": "NODE_ENV=production node server.ts",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "check": "tsc --noEmit",
@@ -12,11 +13,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
+    "@huggingface/transformers": "^4.3.2",
+    "@types/express": "^5.0.6",
     "clsx": "^2.1.1",
+    "express": "^5.3.0",
     "lucide-react": "^0.511.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "tailwind-merge": "^2.6.0"
+    "tailwind-merge": "^2.6.0",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",

@@ -188,6 +188,13 @@ export function createInitialState(today: string = toLocalDateKey()): AppState {
       leadMinutes: 15,
       endOfDayPromptHour: "21:00",
     },
+    aiPreferences: {
+      chatEngine: "gemini",
+      visionProvider: "gemini",
+      ttsEngine: "browser",
+      sttEngine: "local-whisper",
+      localVoiceDefaulted: true,
+    },
     coachMessages: [
       {
         id: "coach_welcome",
@@ -205,6 +212,12 @@ export function loadAppState(): AppState {
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw) as Partial<AppState>;
     const fallback = createInitialState();
+    const mergedAiPrefs = { ...fallback.aiPreferences, ...(parsed.aiPreferences ?? {}) };
+    if (!parsed.aiPreferences?.localVoiceDefaulted) {
+      mergedAiPrefs.sttEngine = "local-whisper";
+      mergedAiPrefs.ttsEngine = "browser";
+      mergedAiPrefs.localVoiceDefaulted = true;
+    }
     return {
       programs: parsed.programs ?? fallback.programs,
       tasks: parsed.tasks ?? fallback.tasks,
@@ -216,6 +229,7 @@ export function loadAppState(): AppState {
       sleepLogs: parsed.sleepLogs ?? fallback.sleepLogs,
       goals: { ...fallback.goals, ...(parsed.goals ?? {}) },
       reminders: { ...fallback.reminders, ...(parsed.reminders ?? {}) },
+      aiPreferences: mergedAiPrefs,
       coachMessages: parsed.coachMessages ?? fallback.coachMessages,
     };
   } catch {
