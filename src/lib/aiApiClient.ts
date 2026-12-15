@@ -8,7 +8,7 @@ import {
 import { addDays } from "./dateUtils";
 
 export async function fetchCloudProviders(): Promise<CloudProviderStatus[]> {
-  const res = await fetch("/api/ai/providers");
+  const res = await fetch("/api/ai/providers", { cache: "no-store" });
   if (!res.ok) {
     throw new Error("Yapay zeka sağlayıcı listesi alınamadı.");
   }

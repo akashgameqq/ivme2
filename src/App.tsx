@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
   Camera,
@@ -77,19 +77,33 @@ export function App() {
     saveAppState(state);
   }, [state]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const refreshCloudProviders = useCallback(() => {
     fetchCloudProviders()
       .then((providers) => {
-        if (!cancelled) setCloudProviders(providers);
+        setCloudProviders(providers);
       })
       .catch(() => {
-        if (!cancelled) setCloudProviders([]);
+        // Keep previous provider list on transient network error
       });
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  useEffect(() => {
+    refreshCloudProviders();
+  }, [refreshCloudProviders, activeTab, mealScannerSignal]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        refreshCloudProviders();
+      }
+    };
+    window.addEventListener("focus", refreshCloudProviders);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.removeEventListener("focus", refreshCloudProviders);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [refreshCloudProviders]);
 
   useEffect(() => {
     if (!mobileDrawerOpen) return;

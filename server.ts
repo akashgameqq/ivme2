@@ -16,12 +16,23 @@ const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const SAFE_VOICE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 
 let cachedAi: GoogleGenAI | null = null;
+let cachedAiKey: string | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
+let cachedTtsAiKey: string | null = null;
+
+function getGeminiApiKey(): string | null {
+  const key =
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.API_KEY?.trim();
+  return key || null;
+}
 
 function getGeminiClient(): GoogleGenAI | null {
-  const key = process.env.GEMINI_API_KEY?.trim();
+  const key = getGeminiApiKey();
   if (!key) return null;
-  if (!cachedAi) {
+  if (!cachedAi || cachedAiKey !== key) {
+    cachedAiKey = key;
     cachedAi = new GoogleGenAI({
       apiKey: key,
       httpOptions: {
@@ -35,9 +46,10 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getGeminiTtsClient(): GoogleGenAI | null {
-  const key = process.env.GEMINI_API_KEY?.trim();
+  const key = getGeminiApiKey();
   if (!key) return null;
-  if (!cachedTtsAi) {
+  if (!cachedTtsAi || cachedTtsAiKey !== key) {
+    cachedTtsAiKey = key;
     cachedTtsAi = new GoogleGenAI({
       apiKey: key,
       apiVersion: "v1beta",
@@ -57,7 +69,7 @@ function getProviderList() {
       id: "gemini",
       label: "Google Gemini",
       model: "gemini-4-hydrogen",
-      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      configured: Boolean(getGeminiApiKey()),
       supportsChat: true,
       supportsVision: true,
       supportsTts: true,
@@ -176,6 +188,7 @@ async function runAppServer() {
   app.use(express.json({ limit: "10mb" }));
 
   app.get("/api/ai/providers", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({ providers: getProviderList() });
   });
 

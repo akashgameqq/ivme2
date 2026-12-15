@@ -742,9 +742,15 @@ export const CoachView: React.FC<CoachViewProps> = ({
             >
               {CLOUD_CHAT_LIST.map((item) => {
                 const status = getProviderStatus(item.id);
+                const statusLabel =
+                  cloudProviders.length === 0
+                    ? "Kontrol ediliyor..."
+                    : status?.configured
+                      ? "Hazır"
+                      : "Anahtar yok";
                 return (
                   <option key={item.id} value={item.id}>
-                    {item.label} ({status?.configured ? "Hazır" : "Anahtar yok"})
+                    {item.label} ({statusLabel})
                   </option>
                 );
               })}
@@ -790,10 +796,22 @@ export const CoachView: React.FC<CoachViewProps> = ({
             >
               <option value="browser">Yerel cihaz sesi (tr-TR)</option>
               <option value="elevenlabs">
-                ElevenLabs ({getProviderStatus("elevenlabs")?.configured ? "Hazır" : "Anahtar yok"})
+                ElevenLabs (
+                {cloudProviders.length === 0
+                  ? "Kontrol ediliyor..."
+                  : getProviderStatus("elevenlabs")?.configured
+                    ? "Hazır"
+                    : "Anahtar yok"}
+                )
               </option>
               <option value="gemini">
-                Gemini Ses ({getProviderStatus("gemini")?.configured ? "Hazır" : "Anahtar yok"})
+                Gemini Ses (
+                {cloudProviders.length === 0
+                  ? "Kontrol ediliyor..."
+                  : getProviderStatus("gemini")?.configured
+                    ? "Hazır"
+                    : "Anahtar yok"}
+                )
               </option>
               <option value="off">Sesli yanıt kapalı</option>
             </select>

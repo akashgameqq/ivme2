@@ -301,7 +301,13 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
             >
               {visionOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
-                  {opt.label} ({opt.configured ? "Hazır" : "Sunucu anahtarı gerekli"})
+                  {opt.label} (
+                  {cloudProviders.length === 0
+                    ? "Kontrol ediliyor..."
+                    : opt.configured
+                      ? "Hazır"
+                      : "Sunucu anahtarı gerekli"}
+                  )
                 </option>
               ))}
             </select>
