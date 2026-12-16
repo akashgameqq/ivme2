@@ -19,6 +19,16 @@ export interface CloudProviderStatus {
   supportsTts: boolean;
 }
 
+export type SecretProviderId = "gemini";
+export type SecretSource = "panel" | "env" | null;
+
+export interface SecretStatus {
+  provider: SecretProviderId;
+  configured: boolean;
+  source: SecretSource;
+  preview: string | null;
+}
+
 export interface NutritionAlternative {
   name: string;
   grams: number;

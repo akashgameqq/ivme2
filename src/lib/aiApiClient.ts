@@ -4,8 +4,20 @@ import {
   CloudProviderStatus,
   NutritionEstimateResult,
   ParsedCommandDraft,
+  SecretProviderId,
+  SecretStatus,
 } from "@/types";
 import { addDays } from "./dateUtils";
+import {
+  analyzeDirectMealPhoto,
+  deleteDirectGeminiKey,
+  fetchDirectCloudProviders,
+  fetchDirectSecretStatuses,
+  isDirectAiMode,
+  requestDirectCoachReply,
+  requestDirectTtsAudio,
+  saveDirectGeminiKey,
+} from "./directGemini";
 
 const PROVIDERS_TIMEOUT_MS = 6000;
 const SERVER_UNREACHABLE_MESSAGE =
@@ -24,6 +36,9 @@ async function parseJsonSafe<T>(res: Response): Promise<T | null> {
 }
 
 export async function fetchCloudProviders(): Promise<CloudProviderStatus[]> {
+  if (isDirectAiMode()) {
+    return fetchDirectCloudProviders();
+  }
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), PROVIDERS_TIMEOUT_MS);
   try {
@@ -43,6 +58,78 @@ export async function fetchCloudProviders(): Promise<CloudProviderStatus[]> {
   } finally {
     globalThis.clearTimeout(timeoutId);
   }
+}
+
+const SECRETS_TIMEOUT_MS = 6000;
+
+function parseSecretsPayload(data: { secrets?: unknown } | null): SecretStatus[] | null {
+  if (!data || !Array.isArray(data.secrets)) return null;
+  return data.secrets as SecretStatus[];
+}
+
+export async function fetchSecretStatuses(): Promise<SecretStatus[]> {
+  if (isDirectAiMode()) {
+    return fetchDirectSecretStatuses();
+  }
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), SECRETS_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/ai/secrets", {
+      cache: "no-store",
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    const data = await parseJsonSafe<{ secrets?: unknown }>(res);
+    const secrets = parseSecretsPayload(data);
+    if (!res.ok || !secrets) {
+      throw new Error("Sunucu anahtar durumu alınamadı.");
+    }
+    return secrets;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+}
+
+export async function saveSecret(
+  provider: SecretProviderId,
+  apiKey: string,
+): Promise<SecretStatus[]> {
+  if (isDirectAiMode()) {
+    if (provider !== "gemini") {
+      throw new Error("Desteklenmeyen sağlayıcı.");
+    }
+    return saveDirectGeminiKey(apiKey);
+  }
+  const res = await fetch("/api/ai/secrets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ provider, apiKey }),
+  });
+  const data = await parseJsonSafe<{ secrets?: unknown; error?: string }>(res);
+  const secrets = parseSecretsPayload(data);
+  if (!res.ok || !secrets) {
+    throw new Error(data?.error || "Anahtar kaydedilemedi.");
+  }
+  return secrets;
+}
+
+export async function deleteSecret(provider: SecretProviderId): Promise<SecretStatus[]> {
+  if (isDirectAiMode()) {
+    if (provider !== "gemini") {
+      throw new Error("Desteklenmeyen sağlayıcı.");
+    }
+    return deleteDirectGeminiKey();
+  }
+  const res = await fetch(`/api/ai/secrets?provider=${encodeURIComponent(provider)}`, {
+    method: "DELETE",
+    headers: { Accept: "application/json" },
+  });
+  const data = await parseJsonSafe<{ secrets?: unknown; error?: string }>(res);
+  const secrets = parseSecretsPayload(data);
+  if (!res.ok || !secrets) {
+    throw new Error(data?.error || "Anahtar silinemedi.");
+  }
+  return secrets;
 }
 
 export function buildDailyContextSummary(state: AppState, todayKey: string): string {
@@ -157,6 +244,21 @@ export async function requestCloudCoachReply(params: {
   contextSummary: string;
   todayKey: string;
 }): Promise<{ reply: string; model: string; draft?: ParsedCommandDraft }> {
+  if (isDirectAiMode()) {
+    if (params.provider !== "gemini") {
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    }
+    const direct = await requestDirectCoachReply({
+      message: params.message,
+      history: params.history,
+      contextSummary: params.contextSummary,
+    });
+    return {
+      reply: direct.reply,
+      model: direct.model,
+      draft: normalizeSuggestedAction(direct.suggestedAction, params.todayKey),
+    };
+  }
   const res = await fetch("/api/ai/coach", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -196,6 +298,16 @@ export async function analyzeMealPhoto(params: {
   mimeType: string;
   note?: string;
 }): Promise<NutritionEstimateResult> {
+  if (isDirectAiMode()) {
+    if (params.provider !== "gemini") {
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    }
+    return analyzeDirectMealPhoto({
+      imageBase64: params.imageBase64,
+      mimeType: params.mimeType,
+      note: params.note,
+    });
+  }
   const res = await fetch("/api/nutrition/analyze", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -218,6 +330,12 @@ export async function requestServerTtsAudio(params: {
   provider: "elevenlabs" | "gemini";
   text: string;
 }): Promise<Blob> {
+  if (isDirectAiMode()) {
+    if (params.provider !== "gemini") {
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    }
+    return requestDirectTtsAudio({ text: params.text });
+  }
   const res = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

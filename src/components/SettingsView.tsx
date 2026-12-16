@@ -1,31 +1,41 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, RotateCcw, Save, Upload } from "lucide-react";
-import { AppState, ReminderSettings, WellnessGoals } from "@/types";
+import { Download, Key, RotateCcw, Save, Trash2, Upload } from "lucide-react";
+import { AppState, ReminderSettings, SecretProviderId, SecretStatus, WellnessGoals } from "@/types";
 
 interface SettingsViewProps {
   fullState: AppState;
   goals: WellnessGoals;
   reminders: ReminderSettings;
+  secrets: SecretStatus[];
   onUpdateGoals: (goals: WellnessGoals) => void;
   onUpdateReminders: (reminders: ReminderSettings) => void;
   onImportState: (imported: AppState) => void;
   onResetData: () => void;
+  onSaveSecret: (provider: SecretProviderId, apiKey: string) => Promise<void>;
+  onDeleteSecret: (provider: SecretProviderId) => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   fullState,
   goals,
   reminders,
+  secrets,
   onUpdateGoals,
   onUpdateReminders,
   onImportState,
   onResetData,
+  onSaveSecret,
+  onDeleteSecret,
 }) => {
   const [formGoals, setFormGoals] = useState<WellnessGoals>(goals);
   const [formReminders, setFormReminders] = useState<ReminderSettings>(reminders);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [secretInput, setSecretInput] = useState("");
+  const [secretBusy, setSecretBusy] = useState(false);
+  const [secretNotice, setSecretNotice] = useState<string | null>(null);
+  const [secretError, setSecretError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -42,6 +52,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onUpdateReminders(formReminders);
     setSavedBanner("Ayarlar ve kişisel hedefler kaydedildi.");
     window.setTimeout(() => setSavedBanner(null), 3000);
+  };
+
+  const flashSecretNotice = (message: string) => {
+    setSecretNotice(message);
+    window.setTimeout(() => setSecretNotice(null), 3500);
+  };
+
+  const handleSaveSecret = async () => {
+    const apiKey = secretInput.trim();
+    if (!apiKey) {
+      setSecretError("Gemini API anahtarını girin.");
+      return;
+    }
+    setSecretBusy(true);
+    setSecretError(null);
+    try {
+      await onSaveSecret("gemini", apiKey);
+      setSecretInput("");
+      flashSecretNotice("Gemini anahtarı kaydedildi. Koç artık bu anahtarı kullanacak.");
+    } catch (err) {
+      setSecretError(err instanceof Error ? err.message : "Anahtar kaydedilemedi.");
+    } finally {
+      setSecretBusy(false);
+    }
+  };
+
+  const handleDeleteSecret = async () => {
+    setSecretBusy(true);
+    setSecretError(null);
+    try {
+      await onDeleteSecret("gemini");
+      flashSecretNotice("Gemini anahtarı silindi.");
+    } catch (err) {
+      setSecretError(err instanceof Error ? err.message : "Anahtar silinemedi.");
+    } finally {
+      setSecretBusy(false);
+    }
   };
 
   const handleExportJson = () => {
@@ -256,6 +303,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </form>
 
       <aside className="lg:col-span-4 space-y-6">
+        <div className="rounded-2xl bg-[#17181a] border border-white/10 p-6 space-y-3">
+          <div className="flex items-center gap-2">
+            <Key className="w-4 h-4 text-[#ff9f0a]" />
+            <h2 className="text-base font-semibold text-[#ECEDEE]">Secrets</h2>
+          </div>
+          <p className="text-xs text-[#9BA1A6] leading-relaxed">
+            Yapay zeka koçu, fotoğraflı besin analizi ve seslendirme için gereken Gemini API anahtarını buraya ekle.
+            Anahtar yalnızca sunucuda saklanır, tarayıcıya asla gönderilmez.
+          </p>
+
+          {secrets.map((secret) => (
+            <div
+              key={secret.provider}
+              className="rounded-xl bg-[#0f0e0f] border border-white/10 p-3 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#ECEDEE]">Gemini</span>
+                <span
+                  className={`text-[11px] font-medium ${
+                    secret.configured ? "text-[#30d158]" : "text-[#ff6b6b]"
+                  }`}
+                >
+                  {secret.configured ? "Anahtar var" : "Anahtar yok"}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#9BA1A6]">
+                {secret.configured
+                  ? `${secret.preview ?? "••••••"} · kaynak: ${
+                      secret.source === "panel" ? "Secrets paneli" : "sunucu ortamı"
+                    }`
+                  : "Koç bu sağlayıcı için hazır değil."}
+              </p>
+            </div>
+          ))}
+
+          <div className="pt-1 space-y-2">
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Gemini API anahtarı (AIza...)"
+              value={secretInput}
+              onChange={(e) => {
+                setSecretInput(e.target.value);
+                setSecretError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSaveSecret();
+                }
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0f0e0f] border border-white/10 text-sm text-[#ECEDEE] placeholder:text-[#6b7075] focus:border-[#ff9f0a] focus:outline-none"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveSecret()}
+                disabled={secretBusy}
+                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#ff9f0a] text-[#17181a] text-xs font-semibold hover:bg-[#ffb43d] transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                <span>{secretBusy ? "Kaydediliyor..." : "Anahtarı kaydet"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteSecret()}
+                disabled={secretBusy}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0f0e0f] border border-white/10 text-xs font-medium text-[#ECEDEE] hover:border-[#ff6b6b] hover:text-[#ff6b6b] transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Sil</span>
+              </button>
+            </div>
+            {secretNotice && <p className="text-[11px] text-[#30d158]">{secretNotice}</p>}
+            {secretError && <p className="text-[11px] text-[#ff6b6b]">{secretError}</p>}
+          </div>
+        </div>
+
         <div className="rounded-2xl bg-[#17181a] border border-white/10 p-6 space-y-3">
           <h2 className="text-base font-semibold text-[#ECEDEE]">Yedekleme ve yerel saklama</h2>
           <p className="text-xs text-[#9BA1A6] leading-relaxed">

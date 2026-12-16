@@ -20,12 +20,14 @@ import {
   MealEntry,
   ParsedCommandDraft,
   ProvidersLoadState,
+  SecretProviderId,
+  SecretStatus,
   SleepEntry,
   TaskItem,
   WeightEntry,
 } from "@/types";
 import { generateId, getCurrentTimeHHMM, toLocalDateKey } from "@/lib/dateUtils";
-import { fetchCloudProviders } from "@/lib/aiApiClient";
+import { deleteSecret, fetchCloudProviders, fetchSecretStatuses, saveSecret } from "@/lib/aiApiClient";
 import {
   computeCompletionStreak,
   ensureNextRecurringOccurrence,
@@ -65,6 +67,7 @@ export function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mealScannerSignal, setMealScannerSignal] = useState(0);
   const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
+  const [secrets, setSecrets] = useState<SecretStatus[]>([]);
   const [providersLoadState, setProvidersLoadState] = useState<ProvidersLoadState>("loading");
   const providersReqIdRef = useRef(0);
 
@@ -102,6 +105,37 @@ export function App() {
   useEffect(() => {
     refreshCloudProviders();
   }, [refreshCloudProviders, activeTab, mealScannerSignal]);
+
+  const refreshSecrets = useCallback(() => {
+    fetchSecretStatuses()
+      .then(setSecrets)
+      .catch(() => {
+        // Secrets durumu alınamazsa panel "Anahtar yok" gösterir; koç istekleri
+        // yine de sunucu ortamı anahtarıyla denenebilir.
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshSecrets();
+  }, [refreshSecrets, activeTab]);
+
+  const handleSaveSecret = useCallback(
+    async (provider: SecretProviderId, apiKey: string) => {
+      const next = await saveSecret(provider, apiKey);
+      setSecrets(next);
+      refreshCloudProviders();
+    },
+    [refreshCloudProviders],
+  );
+
+  const handleDeleteSecret = useCallback(
+    async (provider: SecretProviderId) => {
+      const next = await deleteSecret(provider);
+      setSecrets(next);
+      refreshCloudProviders();
+    },
+    [refreshCloudProviders],
+  );
 
   useEffect(() => {
     const onFocusOrVisible = () => {
@@ -623,10 +657,13 @@ export function App() {
             fullState={state}
             goals={state.goals}
             reminders={state.reminders}
+            secrets={secrets}
             onUpdateGoals={(goals) => setState((prev) => ({ ...prev, goals }))}
             onUpdateReminders={(reminders) => setState((prev) => ({ ...prev, reminders }))}
             onImportState={(imported) => setState(imported)}
             onResetData={() => setState(resetAppState())}
+            onSaveSecret={handleSaveSecret}
+            onDeleteSecret={handleDeleteSecret}
           />
         )}
       </main>
