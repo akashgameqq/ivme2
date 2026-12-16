@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Droplets, Edit3, Moon, Plus, Scale, Trash2, Utensils } from "lucide-react";
 import {
   CloudProviderId,
@@ -71,8 +71,16 @@ export const HealthView: React.FC<HealthViewProps> = ({
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [scannerOpen, setScannerOpen] = useState(false);
 
+  // Sadece SİNYAL ARTTIĞINDA aç: HealthView her sekme geçişinde yeniden
+  // mount olduğu için, mount anında sinyal > 0 ise modal istenmeyen şekilde
+  // kendiliğinden açılıyordu (Sağlık sekmesindeki "kendiliğinden kamera" hatası).
+  const lastScannerSignalRef = useRef(openScannerSignal ?? 0);
+
   useEffect(() => {
-    if (openScannerSignal && openScannerSignal > 0) {
+    const prev = lastScannerSignalRef.current;
+    const next = openScannerSignal ?? 0;
+    lastScannerSignalRef.current = next;
+    if (next > prev) {
       setScannerOpen(true);
     }
   }, [openScannerSignal]);

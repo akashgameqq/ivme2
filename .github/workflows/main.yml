@@ -57,6 +57,19 @@ jobs:
           npx cap sync android
           printf "sdk.dir=%s\n" "$ANDROID_HOME" > android/local.properties
 
+      - name: Add camera and microphone permissions to AndroidManifest
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "AndroidManifest.xml not found at $MANIFEST" >&2
+            exit 1
+          fi
+          if ! grep -q 'android.permission.CAMERA' "$MANIFEST"; then
+            sed -i 's#</manifest>#  <uses-permission android:name="android.permission.CAMERA" />\n  <uses-permission android:name="android.permission.RECORD_AUDIO" />\n</manifest>#' "$MANIFEST"
+          fi
+          echo "--- patched AndroidManifest permissions ---"
+          grep -n 'uses-permission' "$MANIFEST"
+
       - name: Build Debug APK
         working-directory: android
         run: |
