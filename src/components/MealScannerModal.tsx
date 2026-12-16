@@ -28,6 +28,43 @@ const CONFIDENCE_LABELS: Record<string, string> = {
   dusuk: "Düşük güven",
 };
 
+async function requestCameraStreamWithFallback(): Promise<MediaStream> {
+  const attempts: MediaStreamConstraints[] = [
+    { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false },
+    { video: { facingMode: { ideal: "environment" } }, audio: false },
+    { video: true, audio: false },
+  ];
+  let lastError: unknown = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastError = err;
+      const name = err instanceof DOMException ? err.name : "";
+      // İzin reddedildiyse fallback denemek anlamsız; doğrudan yukarı taşı.
+      if (name === "NotAllowedError" || name === "SecurityError") throw err;
+    }
+  }
+  throw lastError ?? new Error("Kamera açılamadı.");
+}
+
+function describeCameraError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : "";
+  if (name === "NotAllowedError") {
+    return "Kamera izni verilmedi. Ayarlar > Uygulamalar > İvme > İzinler bölümünden kameraya izin verip tekrar deneyin.";
+  }
+  if (name === "NotFoundError") return "Bu cihazda kullanılabilir bir kamera bulunamadı.";
+  if (name === "NotReadableError") {
+    return "Kamera başka bir uygulama tarafından kullanılıyor. Diğer uygulamayı kapatıp tekrar deneyin.";
+  }
+  if (name === "OverconstrainedError") {
+    return "Kamera bu ayarlarla açılamadı. Aşağıdaki fotoğraf seçeneğini kullanabilirsiniz.";
+  }
+  if (name === "SecurityError") return "Güvenlik nedeniyle kamera açılamadı.";
+  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+  return `Kamera açılamadı${detail}. Fotoğraf seçmeyi deneyin.`;
+}
+
 const FALLBACK_VISION_PROVIDERS: { id: CloudProviderId; label: string }[] = [
   { id: "gemini", label: "Google Gemini" },
   { id: "openai", label: "OpenAI GPT" },
@@ -51,6 +88,9 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [cameraStalled, setCameraStalled] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [mimeType, setMimeType] = useState<string>("image/jpeg");
@@ -76,6 +116,8 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
       videoRef.current.srcObject = null;
     }
     setCameraActive(false);
+    setVideoReady(false);
+    setCameraStalled(false);
   }, []);
 
   const resetAll = useCallback(() => {
@@ -116,10 +158,38 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
   }, [open, onClose, resetAll, stopCameraStream]);
 
   useEffect(() => {
-    if (cameraActive && videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => undefined);
-    }
+    if (!cameraActive) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+
+    video.srcObject = stream;
+    const tryPlay = () => {
+      // autoplay/politika reddi sessizce geçmesin: loadedmetadata'da tekrar dene.
+      void video.play().catch(() => undefined);
+    };
+    tryPlay();
+    video.addEventListener("loadedmetadata", tryPlay);
+
+    // Kamera açıldı ama kareler gelmiyorsa (izin kör, sensör kapalı, başka
+    // uygulama tutuyor) siyah kutu yerine görünür hata göster.
+    let settled = video.videoWidth > 0;
+    const poll = window.setInterval(() => {
+      if (video.videoWidth > 0) {
+        settled = true;
+        setVideoReady(true);
+        setCameraStalled(false);
+      }
+    }, 400);
+    const watchdog = window.setTimeout(() => {
+      if (!settled && video.videoWidth === 0) setCameraStalled(true);
+    }, 6000);
+
+    return () => {
+      video.removeEventListener("loadedmetadata", tryPlay);
+      window.clearInterval(poll);
+      window.clearTimeout(watchdog);
+    };
   }, [cameraActive]);
 
   if (!open) return null;
@@ -135,24 +205,33 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
 
   const handleStartLiveCamera = async () => {
     setErrorMsg(null);
+    setCameraStalled(false);
     if (!navigator.mediaDevices?.getUserMedia) {
       setErrorMsg("Bu tarayıcı canlı kamera erişimini desteklemiyor; fotoğraf seçmeyi deneyin.");
       return;
     }
+    setCameraStarting(true);
     try {
       stopCameraStream();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
-        audio: false,
+      const stream = await requestCameraStreamWithFallback();
+      stream.getVideoTracks().forEach((track) => {
+        track.addEventListener("ended", () => {
+          setErrorMsg(
+            "Kamera görüntüsü kesildi. Başka bir uygulama kamerayı kullanıyor olabilir.",
+          );
+          stopCameraStream();
+        });
       });
       streamRef.current = stream;
       setPreviewUrl(null);
       setImageBase64(null);
       setEstimate(null);
       setCameraActive(true);
-    } catch {
-      setErrorMsg("Kamera açılamadı veya izin verilmedi. Galeriden fotoğraf seçebilirsiniz.");
+    } catch (err) {
+      setErrorMsg(describeCameraError(err));
       stopCameraStream();
+    } finally {
+      setCameraStarting(false);
     }
   };
 
@@ -344,10 +423,13 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
             <button
               type="button"
               onClick={cameraActive ? stopCameraStream : handleStartLiveCamera}
-              className="min-h-[44px] px-4 rounded-xl bg-[#0f0e0f] border border-white/10 text-xs font-medium text-[#ECEDEE] hover:border-[#ff9f0a] inline-flex items-center justify-center gap-2 transition-colors"
+              disabled={cameraStarting}
+              className="min-h-[44px] px-4 rounded-xl bg-[#0f0e0f] border border-white/10 text-xs font-medium text-[#ECEDEE] hover:border-[#ff9f0a] inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
             >
               {cameraActive ? <VideoOff className="w-4 h-4 text-[#F87171]" /> : <Camera className="w-4 h-4 text-[#ff9f0a]" />}
-              <span>{cameraActive ? "Kamerayı kapat" : "Canlı kamera aç"}</span>
+              <span>
+                {cameraActive ? "Kamerayı kapat" : cameraStarting ? "Kamera açılıyor..." : "Canlı kamera aç"}
+              </span>
             </button>
 
             <button
@@ -371,12 +453,38 @@ export const MealScannerModal: React.FC<MealScannerModalProps> = ({
                 playsInline
                 muted
                 className="w-full h-full object-cover"
+                onLoadedData={() => setVideoReady(true)}
+                onCanPlay={() => setVideoReady(true)}
+                onPlaying={() => setVideoReady(true)}
+                onError={() => setCameraStalled(true)}
               />
+              {!videoReady && !cameraStalled && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black text-[#9BA1A6] text-xs">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#ff9f0a]" />
+                  <span>Kamera hazırlanıyor...</span>
+                </div>
+              )}
+              {cameraStalled && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black text-center px-5">
+                  <VideoOff className="w-6 h-6 text-[#F87171]" />
+                  <p className="text-xs text-[#FCA5A5] leading-relaxed">
+                    Kamera görüntüsü gelmiyor. Kamera iznini kontrol edin ya da tekrar deneyin.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleStartLiveCamera}
+                    className="min-h-[44px] px-5 rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-xs font-semibold hover:bg-[#ffb340] transition-colors"
+                  >
+                    Tekrar dene
+                  </button>
+                </div>
+              )}
             </div>
             <button
               type="button"
               onClick={handleCaptureFrame}
-              className="w-full min-h-[44px] rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-sm font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center justify-center gap-2"
+              disabled={!videoReady || cameraStalled}
+              className="w-full min-h-[44px] rounded-xl bg-[#ff9f0a] text-[#0f0e0f] text-sm font-semibold hover:bg-[#ffb340] transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Camera className="w-4 h-4" />
               <span>Kareyi yakala</span>
