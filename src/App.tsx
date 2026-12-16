@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   Camera,
@@ -37,12 +37,28 @@ import {
   saveAppState,
 } from "@/lib/storage";
 import { TodayView } from "@/components/TodayView";
-import { CalendarView } from "@/components/CalendarView";
-import { HealthView } from "@/components/HealthView";
-import { CoachView } from "@/components/CoachView";
-import { SettingsView } from "@/components/SettingsView";
+import { ToastHost } from "@/components/ToastHost";
+import { ViewSkeleton } from "@/components/ViewSkeleton";
+import { showToast } from "@/lib/toast";
 import { TaskModal } from "@/components/TaskModal";
 import { FocusModeModal } from "@/components/FocusModeModal";
+
+// Bugün sekmesi ilk boyama için senkron kalır; diğer sekmeler ilk açılışı
+// hızlandırmak için ayrı chunk'lara bölünür ve boşta zamanda önceden yüklenir.
+const CalendarView = React.lazy(() =>
+  import("@/components/CalendarView").then((m) => ({ default: m.CalendarView })),
+);
+const HealthView = React.lazy(() =>
+  import("@/components/HealthView").then((m) => ({ default: m.HealthView })),
+);
+const CoachView = React.lazy(() =>
+  import("@/components/CoachView").then((m) => ({ default: m.CoachView })),
+);
+const SettingsView = React.lazy(() =>
+  import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+
+const SAVE_DEBOUNCE_MS = 300;
 
 const NAV_ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "bugun", label: "Bugün", icon: CheckSquare },
@@ -79,9 +95,78 @@ export function App() {
 
   const todayKey = toLocalDateKey();
 
+  // --- Kalıcı depolama: her tuş vuruşunda değil, kısa bir sessizlikten sonra ---
+  const stateRef = useRef(state);
+  const saveTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    saveAppState(state);
+    stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      saveAppState(stateRef.current);
+    }, SAVE_DEBOUNCE_MS);
+  }, [state]);
+
+  const flushSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    saveAppState(stateRef.current);
+  }, []);
+
+  // Sekme arka plana alındığında veya sayfa kapanışında bekleyen yazımı kaçırmamak için.
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") flushSave();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", flushSave);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", flushSave);
+      flushSave();
+    };
+  }, [flushSave]);
+
+  // İlk boyamadan sonra diğer sekmelerin chunk'larını boşta önceden yükle.
+  useEffect(() => {
+    const preload = () => {
+      void Promise.all([
+        import("@/components/CalendarView"),
+        import("@/components/HealthView"),
+        import("@/components/CoachView"),
+        import("@/components/SettingsView"),
+      ]);
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    if (idleWindow.requestIdleCallback) {
+      const handle = idleWindow.requestIdleCallback(preload);
+      return () => idleWindow.cancelIdleCallback?.(handle);
+    }
+    const handle = window.setTimeout(preload, 1500);
+    return () => window.clearTimeout(handle);
+  }, []);
+
+  const mainRef = useRef<HTMLElement | null>(null);
+  const hasSwitchedTabRef = useRef(false);
+
+  // Sekme değişince içeriği başa al ve yumuşak bir giriş animasyonu tetikle.
+  useEffect(() => {
+    if (!hasSwitchedTabRef.current) {
+      hasSwitchedTabRef.current = true;
+      return;
+    }
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    mainRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  }, [activeTab]);
 
   const refreshCloudProviders = useCallback((showLoadingState = false) => {
     const reqId = ++providersReqIdRef.current;
@@ -268,6 +353,7 @@ export function App() {
         { id: generateId("prog"), name, description, accent: "amber" },
       ],
     }));
+    showToast(`“${name}” programı eklendi`, "success");
   };
 
   const handleDeleteProgram = (id: string) => {
@@ -279,6 +365,7 @@ export function App() {
         tasks: prev.tasks.map((t) => (t.programId === id ? { ...t, programId: fallbackId } : t)),
       };
     });
+    showToast("Program silindi", "info");
   };
 
   const handleSaveWeight = (entry: Omit<WeightEntry, "id">, existingId?: string) => {
@@ -557,115 +644,125 @@ export function App() {
       )}
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
-        {activeTab === "bugun" && (
-          <TodayView
-            todayKey={todayKey}
-            tasks={state.tasks}
-            programs={state.programs}
-            reflections={state.reflections}
-            focusSessions={state.focusSessions}
-            streak={streak}
-            inAppRemindersEnabled={state.reminders.inAppRemindersEnabled}
-            onToggleTask={handleToggleTask}
-            onOpenAddTask={(date) => {
-              setEditingTask(null);
-              setTaskModalDate(date || todayKey);
-              setTaskModalOpen(true);
-            }}
-            onOpenEditTask={(task) => {
-              setEditingTask(task);
-              setTaskModalDate(task.date);
-              setTaskModalOpen(true);
-            }}
-            onStartFocus={(title) => {
-              setFocusTaskTitle(title);
-              setFocusModalOpen(true);
-            }}
-            onRescheduleMissed={handleRescheduleMissed}
-            onSaveReflection={handleSaveReflection}
-            onAddProgram={handleAddProgram}
-            onDeleteProgram={handleDeleteProgram}
-          />
-        )}
+      <main ref={mainRef} className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 scroll-mt-16">
+        <div key={activeTab} className={hasSwitchedTabRef.current ? "tab-enter" : undefined}>
+          <Suspense fallback={<ViewSkeleton />}>
+            {activeTab === "bugun" && (
+              <TodayView
+                todayKey={todayKey}
+                tasks={state.tasks}
+                programs={state.programs}
+                reflections={state.reflections}
+                focusSessions={state.focusSessions}
+                streak={streak}
+                inAppRemindersEnabled={state.reminders.inAppRemindersEnabled}
+                onToggleTask={handleToggleTask}
+                onOpenAddTask={(date) => {
+                  setEditingTask(null);
+                  setTaskModalDate(date || todayKey);
+                  setTaskModalOpen(true);
+                }}
+                onOpenEditTask={(task) => {
+                  setEditingTask(task);
+                  setTaskModalDate(task.date);
+                  setTaskModalOpen(true);
+                }}
+                onStartFocus={(title) => {
+                  setFocusTaskTitle(title);
+                  setFocusModalOpen(true);
+                }}
+                onRescheduleMissed={handleRescheduleMissed}
+                onSaveReflection={handleSaveReflection}
+                onAddProgram={handleAddProgram}
+                onDeleteProgram={handleDeleteProgram}
+              />
+            )}
 
-        {activeTab === "takvim" && (
-          <CalendarView
-            todayKey={todayKey}
-            tasks={state.tasks}
-            programs={state.programs}
-            onToggleTask={handleToggleTask}
-            onOpenAddTask={(date) => {
-              setEditingTask(null);
-              setTaskModalDate(date);
-              setTaskModalOpen(true);
-            }}
-            onOpenEditTask={(task) => {
-              setEditingTask(task);
-              setTaskModalDate(task.date);
-              setTaskModalOpen(true);
-            }}
-          />
-        )}
+            {activeTab === "takvim" && (
+              <CalendarView
+                todayKey={todayKey}
+                tasks={state.tasks}
+                programs={state.programs}
+                onToggleTask={handleToggleTask}
+                onOpenAddTask={(date) => {
+                  setEditingTask(null);
+                  setTaskModalDate(date);
+                  setTaskModalOpen(true);
+                }}
+                onOpenEditTask={(task) => {
+                  setEditingTask(task);
+                  setTaskModalDate(task.date);
+                  setTaskModalOpen(true);
+                }}
+              />
+            )}
 
-        {activeTab === "saglik" && (
-          <HealthView
-            todayKey={todayKey}
-            weights={state.weights}
-            meals={state.meals}
-            waterLogs={state.waterLogs}
-            sleepLogs={state.sleepLogs}
-            goals={state.goals}
-            cloudProviders={cloudProviders}
-            providersLoadState={providersLoadState}
-            onRetryProviders={() => refreshCloudProviders(true)}
-            visionProvider={state.aiPreferences.visionProvider}
-            openScannerSignal={mealScannerSignal}
-            onChangeVisionProvider={(visionProvider) =>
-              handleUpdateAiPreferences({ visionProvider })
-            }
-            onSaveWeight={handleSaveWeight}
-            onDeleteWeight={handleDeleteWeight}
-            onSaveMeal={handleSaveMeal}
-            onDeleteMeal={handleDeleteMeal}
-            onAddWater={handleAddWater}
-            onDeleteWater={handleDeleteWater}
-            onSaveSleep={handleSaveSleep}
-            onDeleteSleep={handleDeleteSleep}
-            onUpdateGoals={(goals) => setState((prev) => ({ ...prev, goals }))}
-          />
-        )}
+            {activeTab === "saglik" && (
+              <HealthView
+                todayKey={todayKey}
+                weights={state.weights}
+                meals={state.meals}
+                waterLogs={state.waterLogs}
+                sleepLogs={state.sleepLogs}
+                goals={state.goals}
+                cloudProviders={cloudProviders}
+                providersLoadState={providersLoadState}
+                onRetryProviders={() => refreshCloudProviders(true)}
+                visionProvider={state.aiPreferences.visionProvider}
+                openScannerSignal={mealScannerSignal}
+                onChangeVisionProvider={(visionProvider) =>
+                  handleUpdateAiPreferences({ visionProvider })
+                }
+                onSaveWeight={handleSaveWeight}
+                onDeleteWeight={handleDeleteWeight}
+                onSaveMeal={handleSaveMeal}
+                onDeleteMeal={handleDeleteMeal}
+                onAddWater={handleAddWater}
+                onDeleteWater={handleDeleteWater}
+                onSaveSleep={handleSaveSleep}
+                onDeleteSleep={handleDeleteSleep}
+                onUpdateGoals={(goals) => setState((prev) => ({ ...prev, goals }))}
+              />
+            )}
 
-        {activeTab === "koc" && (
-          <CoachView
-            todayKey={todayKey}
-            fullState={state}
-            messages={state.coachMessages}
-            cloudProviders={cloudProviders}
-            providersLoadState={providersLoadState}
-            onRetryProviders={() => refreshCloudProviders(true)}
-            aiPreferences={state.aiPreferences}
-            onUpdateAiPreferences={handleUpdateAiPreferences}
-            onAddMessage={handleAddCoachMessage}
-            onUpdateMessageDraftStatus={handleUpdateDraftStatus}
-            onConfirmDraft={handleConfirmDraft}
-          />
-        )}
+            {activeTab === "koc" && (
+              <CoachView
+                todayKey={todayKey}
+                fullState={state}
+                messages={state.coachMessages}
+                cloudProviders={cloudProviders}
+                providersLoadState={providersLoadState}
+                onRetryProviders={() => refreshCloudProviders(true)}
+                aiPreferences={state.aiPreferences}
+                onUpdateAiPreferences={handleUpdateAiPreferences}
+                onAddMessage={handleAddCoachMessage}
+                onUpdateMessageDraftStatus={handleUpdateDraftStatus}
+                onConfirmDraft={handleConfirmDraft}
+              />
+            )}
 
-        {activeTab === "ayarlar" && (
-          <SettingsView
-            fullState={state}
-            goals={state.goals}
-            reminders={state.reminders}
-            secrets={secrets}
-            onUpdateGoals={(goals) => setState((prev) => ({ ...prev, goals }))}
-            onUpdateReminders={(reminders) => setState((prev) => ({ ...prev, reminders }))}
-            onImportState={(imported) => setState(imported)}
-            onResetData={() => setState(resetAppState())}
-            onSaveSecret={handleSaveSecret}
-            onDeleteSecret={handleDeleteSecret}
-          />
-        )}
+            {activeTab === "ayarlar" && (
+              <SettingsView
+                fullState={state}
+                goals={state.goals}
+                reminders={state.reminders}
+                secrets={secrets}
+                onUpdateGoals={(goals) => setState((prev) => ({ ...prev, goals }))}
+                onUpdateReminders={(reminders) => setState((prev) => ({ ...prev, reminders }))}
+                onImportState={(imported) => {
+                  setState(imported);
+                  showToast("Yedekten geri yüklendi", "success");
+                }}
+                onResetData={() => {
+                  setState(resetAppState());
+                  showToast("Tüm veriler sıfırlandı", "info");
+                }}
+                onSaveSecret={handleSaveSecret}
+                onDeleteSecret={handleDeleteSecret}
+              />
+            )}
+          </Suspense>
+        </div>
       </main>
 
       {/* Mobile Bottom Tab Bar with Safe Area Inset */}
@@ -712,6 +809,8 @@ export function App() {
         onClose={() => setFocusModalOpen(false)}
         onCompleteSession={handleCompleteFocus}
       />
+
+      <ToastHost />
     </div>
   );
 }
