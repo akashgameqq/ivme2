@@ -32,9 +32,9 @@ jobs:
           printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e" > "$ANDROID_SDK_DIR/licenses/android-sdk-license"
           SDKMANAGER="$(find "$ANDROID_SDK_DIR" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
           if [ -n "$SDKMANAGER" ]; then
-            chmod +x "$SDKMANAGER"
+            sudo chmod +x "$SDKMANAGER" 2>/dev/null || chmod +x "$SDKMANAGER" 2>/dev/null || true
             (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_DIR" --licenses >/dev/null 2>&1 || true
-            (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
       - name: Install dependencies and verify web build
