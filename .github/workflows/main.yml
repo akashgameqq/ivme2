@@ -39,7 +39,7 @@ jobs:
 
       - name: Install dependencies and verify web build
         run: |
-          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund --legacy-peer-deps
           npm run check
           npm run lint
           npm test
@@ -47,7 +47,7 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install --no-save --no-audit --no-fund @capacitor/core@^8 @capacitor/cli@^8 @capacitor/android@^8
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^8 @capacitor/cli@^8 @capacitor/android@^8
           if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
             npx cap init "Ivme" "com.akashgameqq.ivme" --web-dir=dist
           fi

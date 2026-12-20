@@ -21,8 +21,12 @@
 }
 
 @layer utilities {
+  /* NOT: "both"/"forwards" fill-mode KULLANMA — animasyon bitince transform
+     kalıcı matrix(...) olarak çakılır ve main içindeki tüm position:fixed
+     öğeler (kamera modalı vb.) viewport yerine bu div'e çivilenir → siyah ekran.
+     Dolgu yok: animasyon sonunda transform kalkır, fixed öğeler viewport'a döner. */
   .tab-enter {
-    animation: ivme-tab-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: ivme-tab-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .toast-in {

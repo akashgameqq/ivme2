@@ -11,6 +11,11 @@ class LocalAiManager {
   private worker: Worker | null = null;
   private pending = new Map<string, WorkerPending>();
   private listeners = new Set<ProgressListener>();
+  // In-flight dedup: two concurrent load calls would make the worker run
+  // pipeline() twice in parallel (its async onmessage has no guard), racing
+  // the model download and sometimes leaving both loads broken.
+  private textLoad: Promise<void> | null = null;
+  private sttLoad: Promise<void> | null = null;
 
   private ensureWorker(): Worker {
     if (!this.worker) {
@@ -72,6 +77,17 @@ class LocalAiManager {
   }
 
   async loadTextModel(): Promise<void> {
+    if (!this.textLoad) {
+      const run = this.loadTextModelOnce();
+      this.textLoad = run;
+      run.catch(() => {
+        if (this.textLoad === run) this.textLoad = null;
+      });
+    }
+    return this.textLoad;
+  }
+
+  private async loadTextModelOnce(): Promise<void> {
     this.listeners.forEach((fn) =>
       fn("text", { status: "downloading", progress: 2, detail: "SmolLM2-135M başlatılıyor..." }),
     );
@@ -93,6 +109,17 @@ class LocalAiManager {
   }
 
   async loadSttModel(): Promise<void> {
+    if (!this.sttLoad) {
+      const run = this.loadSttModelOnce();
+      this.sttLoad = run;
+      run.catch(() => {
+        if (this.sttLoad === run) this.sttLoad = null;
+      });
+    }
+    return this.sttLoad;
+  }
+
+  private async loadSttModelOnce(): Promise<void> {
     this.listeners.forEach((fn) =>
       fn("stt", { status: "downloading", progress: 2, detail: "Whisper-tiny başlatılıyor..." }),
     );
@@ -127,6 +154,10 @@ class LocalAiManager {
   }
 
   async unloadAndClearCache(): Promise<void> {
+    // Worker is going away; drop cached in-flight load promises so a later
+    // load call actually spawns fresh work instead of awaiting a dead one.
+    this.textLoad = null;
+    this.sttLoad = null;
     if (this.worker) {
       await this.callWorker("unload-all").catch(() => undefined);
       this.worker.terminate();

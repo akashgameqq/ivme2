@@ -155,17 +155,17 @@ export function App() {
     return () => window.clearTimeout(handle);
   }, []);
 
-  const mainRef = useRef<HTMLElement | null>(null);
   const hasSwitchedTabRef = useRef(false);
 
-  // Sekme değişince içeriği başa al ve yumuşak bir giriş animasyonu tetikle.
+  // Sekme değişince içeriğin başı gösterilsin. scrollIntoView yerine anında
+  // scrollTo(0, 0): mobilde sekmeler arası geçişte sayfa PC'deki gibi yukarı
+  // kaymak yerine doğrudan başa döner (smooth kaydırma sekme gezinmesini yavaşlatıyordu).
   useEffect(() => {
     if (!hasSwitchedTabRef.current) {
       hasSwitchedTabRef.current = true;
       return;
     }
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    mainRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    window.scrollTo(0, 0);
   }, [activeTab]);
 
   const refreshCloudProviders = useCallback((showLoadingState = false) => {
@@ -644,7 +644,7 @@ export function App() {
       )}
 
       {/* Main Content */}
-      <main ref={mainRef} className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 scroll-mt-16">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 scroll-mt-16">
         <div key={activeTab} className={hasSwitchedTabRef.current ? "tab-enter" : undefined}>
           <Suspense fallback={<ViewSkeleton />}>
             {activeTab === "bugun" && (

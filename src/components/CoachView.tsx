@@ -58,7 +58,7 @@ interface SpeechRecognitionInstance {
   interimResults: boolean;
   continuous: boolean;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
@@ -66,6 +66,46 @@ interface SpeechRecognitionInstance {
 }
 
 type VoicePhase = "idle" | "listening" | "thinking" | "speaking";
+
+type NativeTtsModule = typeof import("@capacitor-community/text-to-speech");
+
+interface CapacitorWindow {
+  Capacitor?: { isNativePlatform?: () => boolean };
+}
+
+let nativeTtsModule: NativeTtsModule | null = null;
+let nativeTtsLoadPromise: Promise<NativeTtsModule> | null = null;
+
+/**
+ * Yerel (Android) TTS modülünü yalnızca Capacitor ortamında yükler.
+ * Paketin tepeden import edilmesi web'de `registerPlugin` fırlatabildiği için
+ * dinamik import kullanılır; web/API çağrısı hiç yüklenmez.
+ */
+function getNativeTts(): Promise<NativeTtsModule> {
+  if (nativeTtsModule) return Promise.resolve(nativeTtsModule);
+  if (!nativeTtsLoadPromise) {
+    nativeTtsLoadPromise = import("@capacitor-community/text-to-speech")
+      .then((mod) => {
+        nativeTtsModule = mod;
+        return mod;
+      })
+      .catch((err) => {
+        nativeTtsLoadPromise = null;
+        throw err;
+      });
+  }
+  return nativeTtsLoadPromise;
+}
+
+/** Uygulamanın Capacitor (APK) içinde çalışıp çalışmadığını söyler. */
+function isNativeApp(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (window as unknown as CapacitorWindow).Capacitor?.isNativePlatform?.() === true;
+  } catch {
+    return false;
+  }
+}
 
 const COACH_PROMPTS = [
   "Günün brifingini çıkar",
@@ -141,6 +181,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
   const activeAudioUrlRef = useRef<string | null>(null);
   const liveVoiceLoopRef = useRef(false);
   const voiceCancelEpochRef = useRef(0);
+  const voicePhaseRef = useRef<VoicePhase>("idle");
+  const speakSettleRef = useRef<(() => void) | null>(null);
   const prevMessageCountRef = useRef(messages.length);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -153,6 +195,10 @@ export const CoachView: React.FC<CoachViewProps> = ({
   useEffect(() => {
     liveVoiceLoopRef.current = liveVoiceLoop;
   }, [liveVoiceLoop]);
+
+  useEffect(() => {
+    voicePhaseRef.current = voicePhase;
+  }, [voicePhase]);
 
   useEffect(() => {
     const unsub = localAiManager.subscribeProgress((key, state) => {
@@ -180,6 +226,19 @@ export const CoachView: React.FC<CoachViewProps> = ({
     if (activeAudioUrlRef.current) {
       URL.revokeObjectURL(activeAudioUrlRef.current);
       activeAudioUrlRef.current = null;
+    }
+    // Android WebView'de speechSynthesis olmadığı için yerel TTS'i de durdur.
+    if (isNativeApp()) {
+      void getNativeTts()
+        .then((mod) => mod.TextToSpeech.stop())
+        .catch(() => undefined);
+    }
+    // Askıda kalan konuşmayı sonlandır; finish() kendi içinde stopAudioPlayback'i
+    // çağırmadan önce referansı temizlediği için yenentrantlık oluşmaz.
+    const settle = speakSettleRef.current;
+    if (settle) {
+      speakSettleRef.current = null;
+      settle();
     }
   }, []);
 
@@ -221,7 +280,24 @@ export const CoachView: React.FC<CoachViewProps> = ({
   useEffect(() => {
     const onVisibilityChange = () => {
       if (document.hidden) {
-        stopAllVoiceActivity();
+        // Döngü bayrağını KAPATMIYORUZ: sadece anlık ses/mikrofonu bırakıp
+        // epoch'u yükselterek askıdaki işleri geçersiz kılıyoruz. Uygulama
+        // geri geldiğinde döngü kaldığı yerden yeniden başlar.
+        voiceCancelEpochRef.current += 1;
+        stopMicAndDiscard();
+        stopAudioPlayback();
+        setVoicePhase("idle");
+        return;
+      }
+      const capturing = Boolean(recognitionRef.current) ||
+        Boolean(mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive");
+      if (
+        liveVoiceLoopRef.current &&
+        !capturing &&
+        voicePhaseRef.current === "idle" &&
+        !document.hidden
+      ) {
+        startVoiceCaptureRef.current(true);
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -229,44 +305,80 @@ export const CoachView: React.FC<CoachViewProps> = ({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopAllVoiceActivity();
     };
-  }, [stopAllVoiceActivity]);
+  }, [stopAllVoiceActivity, stopAudioPlayback, stopMicAndDiscard]);
 
   const startVoiceCaptureRef = useRef<(autoSend: boolean) => void>(() => undefined);
 
   const speakReply = useCallback(
     async (text: string, continueLiveLoop: boolean) => {
       const tts = aiPreferences.ttsEngine;
-      if (tts === "off") {
-        if (continueLiveLoop && liveVoiceLoopRef.current) {
+      let settled = false;
+      let watchdog = 0;
+
+      // Konuşmanın TEK bitiş kapısı: faz, ses ve döngü yeniden başlatma yalnızca
+      // buradan yönetilir. Böylece hiçbir yol (hata, boş metin, gizli sekme,
+      // tetiklenmeyen onend) canlı döngüyü askıda bırakamaz.
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdog);
+        if (speakSettleRef.current === finish) speakSettleRef.current = null;
+        stopAudioPlayback();
+        if (continueLiveLoop && liveVoiceLoopRef.current && !document.hidden) {
           startVoiceCaptureRef.current(true);
         } else {
           setVoicePhase("idle");
         }
+      };
+
+      if (tts === "off" || !text.trim() || document.hidden) {
+        finish();
         return;
       }
 
       stopAudioPlayback();
       setVoicePhase("speaking");
+      // Watchdog: onend/onerror/onended hiç tetiklenmese bile faz asılı kalmaz.
+      watchdog = window.setTimeout(finish, Math.min(90000, 6000 + text.length * 120));
+      speakSettleRef.current = finish;
 
       if (tts === "browser") {
+        // Android WebView'de speechSynthesis yok: önce yerel TTS eklentisi,
+        // o da yoksa tarayıcı sentezi denenir.
+        if (isNativeApp()) {
+          try {
+            const mod = await getNativeTts();
+            if (!settled) {
+              await mod.TextToSpeech.speak({
+                text,
+                lang: "tr-TR",
+                rate: 1,
+                pitch: 1,
+                volume: 1,
+                queueStrategy: mod.QueueStrategy.Flush,
+              });
+            }
+            finish();
+            return;
+          } catch {
+            // Yerel TTS yoksa aşağıdaki tarayıcı yoluna düşülür.
+          }
+          if (settled) return;
+        }
         if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-          setVoiceNotice("Tarayıcı sesli okuma desteklemiyor.");
-          setVoicePhase("idle");
+          setVoiceNotice("Bu ortamda sesli okuma desteklenmiyor.");
+          finish();
           return;
         }
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = "tr-TR";
-        utterance.onend = () => {
-          if (continueLiveLoop && liveVoiceLoopRef.current) {
-            startVoiceCaptureRef.current(true);
-          } else {
-            setVoicePhase("idle");
-          }
-        };
-        utterance.onerror = () => {
-          setVoicePhase("idle");
-        };
-        window.speechSynthesis.speak(utterance);
+        utterance.onend = finish;
+        utterance.onerror = finish;
+        try {
+          window.speechSynthesis.speak(utterance);
+        } catch {
+          finish();
+        }
         return;
       }
 
@@ -275,8 +387,9 @@ export const CoachView: React.FC<CoachViewProps> = ({
           provider: tts,
           text: text.slice(0, 1100),
         });
+        if (settled) return;
         if (!liveVoiceLoopRef.current && continueLiveLoop) {
-          setVoicePhase("idle");
+          finish();
           return;
         }
         const url = URL.createObjectURL(audioBlob);
@@ -284,24 +397,17 @@ export const CoachView: React.FC<CoachViewProps> = ({
         const audio = new Audio(url);
         activeAudioRef.current = audio;
 
-        audio.onended = () => {
-          stopAudioPlayback();
-          if (continueLiveLoop && liveVoiceLoopRef.current) {
-            startVoiceCaptureRef.current(true);
-          } else {
-            setVoicePhase("idle");
-          }
-        };
+        audio.onended = finish;
         audio.onerror = () => {
-          stopAudioPlayback();
           setVoiceNotice("Ses dosyası oynatılamadı.");
-          setVoicePhase("idle");
+          finish();
         };
         await audio.play();
+        if (settled) return;
       } catch (err) {
-        stopAudioPlayback();
+        if (settled) return;
         setVoiceNotice(err instanceof Error ? err.message : "Seslendirme başarısız oldu.");
-        setVoicePhase("idle");
+        finish();
       }
     },
     [aiPreferences.ttsEngine, stopAudioPlayback],
@@ -344,6 +450,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
           });
           if (!options?.fromVoice || voiceEpoch === voiceCancelEpochRef.current) {
             await speakReply(replyText, Boolean(options?.fromVoice && liveVoiceLoopRef.current));
+          } else if (options?.fromVoice) {
+            setVoicePhase("idle");
           }
           return;
         }
@@ -362,6 +470,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
         });
         if (!options?.fromVoice || voiceEpoch === voiceCancelEpochRef.current) {
           await speakReply(reply, Boolean(options?.fromVoice && liveVoiceLoopRef.current));
+        } else if (options?.fromVoice) {
+          setVoicePhase("idle");
         }
         return;
       }
@@ -387,6 +497,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
             });
             if (!options?.fromVoice || voiceEpoch === voiceCancelEpochRef.current) {
               await speakReply(replyText, Boolean(options?.fromVoice && liveVoiceLoopRef.current));
+            } else if (options?.fromVoice) {
+              setVoicePhase("idle");
             }
             return;
           }
@@ -406,6 +518,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
           });
           if (!options?.fromVoice || voiceEpoch === voiceCancelEpochRef.current) {
             await speakReply(reply, Boolean(options?.fromVoice && liveVoiceLoopRef.current));
+          } else if (options?.fromVoice) {
+            setVoicePhase("idle");
           }
           return;
         }
@@ -433,6 +547,8 @@ export const CoachView: React.FC<CoachViewProps> = ({
         });
         if (!options?.fromVoice || voiceEpoch === voiceCancelEpochRef.current) {
           await speakReply(res.reply, Boolean(options?.fromVoice && liveVoiceLoopRef.current));
+        } else if (options?.fromVoice) {
+          setVoicePhase("idle");
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Yapay zeka yanıtı alınamadı.";
@@ -449,6 +565,17 @@ export const CoachView: React.FC<CoachViewProps> = ({
           });
         }
         setVoicePhase("idle");
+        // Canlı döngüdeyken hata döngüyü öldürmesin: kısa gecikmeyle yeniden dinle.
+        window.setTimeout(() => {
+          if (
+            options?.fromVoice &&
+            liveVoiceLoopRef.current &&
+            !document.hidden &&
+            voicePhaseRef.current === "idle"
+          ) {
+            startVoiceCaptureRef.current(true);
+          }
+        }, 1500);
       } finally {
         setSending(false);
       }
@@ -470,6 +597,17 @@ export const CoachView: React.FC<CoachViewProps> = ({
 
   const startVoiceCapture = useCallback(
     async (autoSend: boolean) => {
+      // Çift başlatma koruması: zaten dinleyen bir oturum varsa yeniden açma.
+      if (
+        recognitionRef.current ||
+        (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive")
+      ) {
+        return;
+      }
+      const epoch = voiceCancelEpochRef.current;
+      const stale = () =>
+        epoch !== voiceCancelEpochRef.current || (autoSend && !liveVoiceLoopRef.current);
+
       setVoiceNotice(null);
       setErrorBanner(null);
 
@@ -482,12 +620,32 @@ export const CoachView: React.FC<CoachViewProps> = ({
         }
 
         try {
+          // 1) İzin ÖNCE: mikrofon izni (kullanıcıya düşen diyalog) model
+          // indirmesinden önce alınır; böylece izin beklerken döngü ölmez.
+          const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+          probe.getTracks().forEach((t) => t.stop());
+          if (stale()) {
+            setVoicePhase("idle");
+            return;
+          }
+
+          // 2) Modeli hazırla (gerekirse indir).
           if (sttModelState.status !== "ready") {
             setShowLocalModelsPanel(true);
             await localAiManager.loadSttModel();
           }
+          if (stale()) {
+            setVoicePhase("idle");
+            return;
+          }
 
+          // 3) Kayıt için taze akış.
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (stale()) {
+            stream.getTracks().forEach((t) => t.stop());
+            setVoicePhase("idle");
+            return;
+          }
           micStreamRef.current = stream;
           discardOnStopRef.current = false;
           recordedChunksRef.current = [];
@@ -510,6 +668,10 @@ export const CoachView: React.FC<CoachViewProps> = ({
 
             if (discardOnStopRef.current || chunks.length === 0) {
               setVoicePhase("idle");
+              // Boş kayıt döngüyü öldürmesin: dinlemeye devam et.
+              if (autoSend && liveVoiceLoopRef.current && !document.hidden) {
+                startVoiceCaptureRef.current(true);
+              }
               return;
             }
 
@@ -517,10 +679,21 @@ export const CoachView: React.FC<CoachViewProps> = ({
             try {
               const audioBlob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
               const pcm16k = await decodeAudioBlobTo16kPcm(audioBlob);
+              if (stale()) {
+                setVoicePhase("idle");
+                return;
+              }
               const transcript = await localAiManager.transcribePcm16k(pcm16k);
+              if (stale()) {
+                setVoicePhase("idle");
+                return;
+              }
               if (!transcript) {
                 setVoiceNotice("Konuşma algılanamadı.");
                 setVoicePhase("idle");
+                if (autoSend && liveVoiceLoopRef.current && !document.hidden) {
+                  startVoiceCaptureRef.current(true);
+                }
                 return;
               }
               if (autoSend) {
@@ -532,6 +705,10 @@ export const CoachView: React.FC<CoachViewProps> = ({
             } catch (err) {
               setVoiceNotice(err instanceof Error ? err.message : "Whisper ses çözümlemesi başarısız.");
               setVoicePhase("idle");
+              // Çözümleme hatası döngüyü kesmesin.
+              if (autoSend && liveVoiceLoopRef.current && !document.hidden) {
+                startVoiceCaptureRef.current(true);
+              }
             }
           };
 
@@ -572,15 +749,26 @@ export const CoachView: React.FC<CoachViewProps> = ({
         setLiveTranscript(latestTranscript);
       };
 
-      recognition.onerror = () => {
-        setVoiceNotice("Mikrofon başlatılamadı veya izin verilmedi.");
+      recognition.onerror = (event) => {
+        const code = event?.error;
+        // aborted (manuel durdurma) ve no-speech döngüyü öldürmemeli.
+        if (code === "aborted" || code === "no-speech") {
+          return;
+        }
+        setVoiceNotice(
+          code === "not-allowed"
+            ? "Mikrofon izni verilmedi."
+            : "Mikrofon başlatılamadı veya izin verilmedi.",
+        );
         stopMicAndDiscard();
         setVoicePhase("idle");
         setLiveVoiceLoop(false);
       };
 
       recognition.onend = () => {
-        recognitionRef.current = null;
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
+        }
         const cleaned = latestTranscript.trim();
         setLiveTranscript("");
 
@@ -597,8 +785,11 @@ export const CoachView: React.FC<CoachViewProps> = ({
             setVoicePhase("idle");
           }
         } else {
+          // Boş sonuç döngüyü öldürmesin: dinlemeye devam et.
           setVoicePhase("idle");
-          if (autoSend) setLiveVoiceLoop(false);
+          if (autoSend && liveVoiceLoopRef.current && !document.hidden) {
+            startVoiceCaptureRef.current(true);
+          }
         }
       };
 
